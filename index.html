@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#16243a">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="description" content="A 1v1 first-person arena shooter for desktop and phones.">
+<title>Snowdown Arena</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2316243a'/%3E%3Cpath d='M16 5v22M5 16h22M8 8l16 16M24 8 8 24' stroke='%23fff' stroke-width='2.5'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/src/style.css">
+</head>
+<body data-input="desktop" data-mode="menu">
+<div id="game" role="application" aria-label="Game view">
+  <canvas id="canvas" aria-hidden="true"></canvas>
+  <div id="controls" hidden>
+    <div id="stick" hidden><div id="knob"></div></div>
+    <button type="button" class="pad" data-act="menu" aria-label="Menu" tabindex="-1"><svg viewBox="0 0 24 24"><path d="M5 7h14M5 12h14M5 17h14"/></svg></button>
+    <button type="button" class="pad" data-act="weapon" aria-label="Switch weapon" tabindex="-1"><svg viewBox="0 0 24 24"><path d="M4 9h13l-3-3M20 15H7l3 3"/></svg></button>
+    <button type="button" class="pad" data-act="reload" aria-label="Reload" tabindex="-1"><svg viewBox="0 0 24 24"><path d="M19 12a7 7 0 1 1-2-5M17 3v4h-4"/></svg></button>
+    <button type="button" class="pad" data-act="jump" aria-label="Jump" tabindex="-1"><svg viewBox="0 0 24 24"><path d="M6 13l6-6 6 6M6 19l6-6 6 6"/></svg></button>
+    <button type="button" class="pad" data-act="fire" aria-label="Fire" tabindex="-1"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="6"/><path d="M12 2v5M12 17v5M2 12h5M17 12h5"/></svg></button>
+  </div>
+  <div id="hud" aria-hidden="true" hidden>
+    <div id="hurt"></div>
+    <div id="hurt-from"></div>
+    <div id="crosshair"><i></i><i></i><i></i><i></i><b id="hitmark"></b></div>
+    <div id="score"><span class="who">You</span> <strong id="score-self">0</strong><span class="to">first to 10</span><strong id="score-foe">0</strong> <span class="who" id="foe-name">Bot</span></div>
+    <div id="feed"></div>
+    <div id="ping"></div>
+    <div id="center"></div>
+    <div id="stats">
+      <div id="health"><span id="hp">100</span><div class="bar"><div id="hp-bar"></div></div></div>
+      <div id="ammo"><span id="weapon">Rifle</span><span><strong id="mag">24</strong> / <span id="reserve">72</span></span></div>
+    </div>
+  </div>
+</div>
+
+<div id="overlay" role="alertdialog" aria-labelledby="overlay-title" hidden><div class="card"><h2 id="overlay-title"></h2><p id="overlay-text"></p><button type="button" id="overlay-leave">Leave match</button></div></div>
+<div id="rotate" role="alert"><p>Turn your phone sideways to play.</p></div>
+
+<main id="screens">
+  <section data-screen="loading"><h1 tabindex="-1">Snowdown Arena</h1><p id="load-text">Loading…</p></section>
+  <section data-screen="main" hidden>
+    <h1 tabindex="-1">Snowdown Arena</h1>
+    <p class="sub">One against one. First to 10 kills.</p>
+    <fieldset class="row" id="difficulty"><legend>Bot difficulty</legend>
+      <label><input type="radio" name="difficulty" value="easy"><span>Easy</span></label>
+      <label><input type="radio" name="difficulty" value="medium"><span>Medium</span></label>
+      <label><input type="radio" name="difficulty" value="hard"><span>Hard</span></label>
+    </fieldset>
+    <button type="button" class="primary" id="play-bot">Play against a bot</button>
+    <button type="button" id="host">Create online room</button>
+    <label class="check"><input type="checkbox" id="fill-bot"><span>Fill the empty slot with a bot until someone joins</span></label>
+    <form id="join-form" class="row"><label for="join-code">Room code or link</label><input id="join-code" autocomplete="off" autocapitalize="none" spellcheck="false"><button type="submit">Join</button></form>
+    <div class="row two"><button type="button" id="open-settings">Settings</button><button type="button" id="open-help">Controls</button></div>
+  </section>
+  <section data-screen="invite" hidden>
+    <h1 tabindex="-1">You have been invited</h1>
+    <p>Room <strong id="invite-code"></strong></p>
+    <button type="button" class="primary" id="invite-join">Join match</button>
+    <button type="button" data-go="main">Main menu</button>
+  </section>
+  <section data-screen="busy" hidden><h1 tabindex="-1" id="busy-text">Connecting…</h1><button type="button" id="busy-cancel">Cancel</button></section>
+  <section data-screen="lobby" hidden>
+    <h1 tabindex="-1">Waiting for an opponent</h1>
+    <p>Send this link. The match starts when it is opened.</p>
+    <label for="room-link">Room link</label>
+    <input id="room-link" readonly>
+    <div class="row two"><button type="button" class="primary" id="copy-link">Copy link</button><button type="button" id="share-link">Share</button></div>
+    <button type="button" id="lobby-cancel">Close room</button>
+  </section>
+  <section data-screen="pause" hidden>
+    <h1 tabindex="-1" id="pause-title">Paused</h1>
+    <p id="pause-note"></p>
+    <button type="button" class="primary" id="resume">Resume</button>
+    <button type="button" id="pause-copy">Copy room link</button>
+    <button type="button" id="pause-settings">Settings</button>
+    <button type="button" id="pause-help">Controls</button>
+    <button type="button" id="leave">Leave match</button>
+  </section>
+  <section data-screen="over" hidden>
+    <h1 tabindex="-1" id="over-title">Victory</h1>
+    <p id="over-score"></p>
+    <p id="over-note"></p>
+    <button type="button" class="primary" id="rematch">Rematch</button>
+    <button type="button" id="over-leave">Main menu</button>
+  </section>
+  <section data-screen="message" hidden>
+    <h1 tabindex="-1" id="message-title"></h1><p id="message-text"></p>
+    <button type="button" class="primary" data-go="main">Main menu</button>
+  </section>
+  <section data-screen="settings" hidden>
+    <h1 tabindex="-1">Settings</h1>
+    <div class="grid">
+      <label for="s-mouse">Mouse sensitivity</label><input type="range" id="s-mouse"><output for="s-mouse"></output>
+      <label for="s-touch">Touch sensitivity</label><input type="range" id="s-touch"><output for="s-touch"></output>
+      <label for="s-aimAssist">Touch aim assist</label><input type="range" id="s-aimAssist"><output for="s-aimAssist"></output>
+      <label for="s-volume">Volume</label><input type="range" id="s-volume"><output for="s-volume"></output>
+      <label for="s-fov">Field of view</label><input type="range" id="s-fov"><output for="s-fov"></output>
+      <label for="s-quality">Quality</label><select id="s-quality"><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select><output></output>
+    </div>
+    <label class="check"><input type="checkbox" id="s-autoQuality"><span>Lower quality automatically when the game runs slowly</span></label>
+    <label class="check"><input type="checkbox" id="s-invertY"><span>Invert vertical look</span></label>
+    <button type="button" class="primary" data-back>Done</button>
+  </section>
+  <section data-screen="help" hidden>
+    <h1 tabindex="-1">Controls</h1>
+    <h2>Mouse and keyboard</h2>
+    <ul><li>Move: W, A, S, D</li><li>Look: mouse or arrow keys</li><li>Fire: left mouse button, F or Enter</li><li>Jump: Space</li><li>Reload: R</li><li>Weapons: 1, 2, 3, Q or mouse wheel</li><li>Menu: Escape</li></ul>
+    <h2>Touch</h2>
+    <ul><li>Move: drag anywhere on the left</li><li>Look: drag on the right</li><li>Fire: hold the fire button, and drag from it to aim</li><li>Jump, reload, switch weapon and menu have their own buttons</li></ul>
+    <h2>Weapons</h2>
+    <ul><li>Rifle: accurate at any range</li><li>Shotgun: devastating up close</li><li>Launcher: slow shots that explode, and that can hurt you too</li></ul>
+    <button type="button" class="primary" data-back>Done</button>
+  </section>
+</main>
+<div id="announce" class="sr" aria-live="polite"></div>
+<noscript>This game needs JavaScript.</noscript>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>

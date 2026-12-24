@@ -1,0 +1,216 @@
+import {
+  Color, DirectionalLight, Fog, Group, HemisphereLight, Mesh, MeshBasicMaterial, PCFShadowMap, PerspectiveCamera, RingGeometry, Scene, SphereGeometry, Vector3, WebGLRenderer, type Object3D,
+} from 'three';
+import { ARENA } from '../sim/arena';
+import { EYE_HEIGHT, LAUNCHER } from '../sim/constants';
+import type { PlayerState, Slot, Vec3 } from '../sim/types';
+import type { View } from '../net/session';
+import type { Quality } from '../settings';
+import { buildArena } from './arenaView';
+import type { Assets } from './assets';
+import { Character, gunModel } from './characters';
+import { Effects } from './effects';
+import { PRESETS } from './quality';
+
+const SKY = 0xbcd6ee;
+const GUN_REST = new Vector3(0.2, -0.17, -0.5);
+
+export class Renderer {
+  readonly effects = new Effects();
+  readonly gl: WebGLRenderer;
+  private readonly scene = new Scene();
+  private readonly camera = new PerspectiveCamera(80, 1, 0.05, 160);
+  private readonly gunScene = new Scene();
+  private readonly gunCamera = new PerspectiveCamera(55, 1, 0.01, 10);
+  private readonly gunRoot = new Group();
+  private readonly guns: Object3D[] = [];
+  private readonly flash: Mesh;
+  private readonly sun = new DirectionalLight(0xfff1dc, 2.4);
+  private readonly bodies: [Character, Character];
+  private readonly pickups: { root: Group; item: Object3D; ring: Mesh }[] = [];
+  private readonly rockets: Object3D[] = [];
+  private kick = 0;
+  private flashFor = 0;
+  private bob = 0;
+  private eyeY = 0;
+  private lower = 0;
+  private lastWeapon = -1;
+  private time = 0;
+  private shake = 0;
+  quality: Quality = 'medium';
+
+  constructor(canvas: HTMLCanvasElement, assets: Assets) {
+    this.gl = new WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    this.gl.autoClear = false;
+    this.gl.shadowMap.type = PCFShadowMap;
+    this.scene.background = new Color(SKY);
+    this.scene.fog = new Fog(SKY, 32, 90);
+    this.scene.add(new HemisphereLight(0xe6f1ff, 0x9aa5bb, 1.7), this.sun, this.sun.target, buildArena(assets), this.effects.root);
+    this.sun.position.set(14, 26, 10);
+    const c = this.sun.shadow.camera;
+    Object.assign(c, { left: -25, right: 25, top: 21, bottom: -21, near: 4, far: 60 });
+    this.sun.shadow.bias = -0.0008;
+    this.sun.shadow.normalBias = 0.03;
+
+    this.bodies = [new Character(assets, 'character-soldier'), new Character(assets, 'character-worker')];
+    for (const b of this.bodies) { b.root.visible = false; this.scene.add(b.root); }
+
+    for (const p of ARENA.pickups) {
+      const health = p.kind === 'health';
+      const root = new Group();
+      root.position.set(p.x, p.y, p.z);
+      const ring = new Mesh(new RingGeometry(0.55, 0.72, 28).rotateX(-Math.PI / 2), new MeshBasicMaterial({ color: health ? 0xe23b48 : 0x2b6cff, transparent: true, opacity: 0.85 }));
+      ring.position.y = 0.06;
+      const model = assets.get(health ? 'gingerbread-man' : 'crate-small');
+      const item: Object3D = model ? model.scene.clone(true) : new Mesh(new SphereGeometry(0.25), new MeshBasicMaterial({ color: health ? 0xe23b48 : 0x2b6cff }));
+      if (model) item.scale.setScalar(health ? 2 : 0.9);
+      item.traverse((o) => { o.castShadow = true; });
+      root.add(ring, item);
+      this.scene.add(root);
+      this.pickups.push({ root, item, ring });
+    }
+    for (let i = 0; i < 8; i++) {
+      const m = assets.get('grenade-a');
+      const r: Object3D = m ? m.scene.clone(true) : new Mesh(new SphereGeometry(0.15), new MeshBasicMaterial({ color: 0xff8a30 }));
+      if (m) r.scale.setScalar(1.6);
+      r.visible = false;
+      this.rockets.push(r);
+      this.scene.add(r);
+    }
+
+    this.gunScene.add(new HemisphereLight(0xffffff, 0x9aa5bb, 2.2));
+    const key = new DirectionalLight(0xfff1dc, 1.8);
+    key.position.set(1, 2, 1);
+    this.gunScene.add(key, this.gunRoot);
+    for (let w = 0; w < 3; w++) { const g = gunModel(assets, w); this.guns.push(g); this.gunRoot.add(g); }
+    this.flash = new Mesh(new SphereGeometry(0.07, 8, 6), new MeshBasicMaterial({ color: 0xffd27a }));
+    this.flash.position.set(0, 0.03, -0.5);
+    this.flash.visible = false;
+    this.gunRoot.add(this.flash);
+    this.gunRoot.scale.setScalar(0.46);
+    this.resize();
+  }
+
+  setQuality(q: Quality): void {
+    this.quality = q;
+    const p = PRESETS[q];
+    this.effects.density = p.particles;
+    this.gl.shadowMap.enabled = p.shadows > 0;
+    this.sun.castShadow = p.shadows > 0;
+    if (p.shadows > 0 && this.sun.shadow.mapSize.x !== p.shadows) {
+      this.sun.shadow.mapSize.set(p.shadows, p.shadows);
+      this.sun.shadow.map?.dispose();
+      this.sun.shadow.map = null;
+    }
+    this.resize();
+  }
+
+  resize(): void {
+    const el = this.gl.domElement;
+    const w = Math.max(1, el.clientWidth);
+    const h = Math.max(1, el.clientHeight);
+    this.gl.setPixelRatio(Math.min(devicePixelRatio, PRESETS[this.quality].pixelRatio));
+    this.gl.setSize(w, h, false);
+    for (const c of [this.camera, this.gunCamera]) { c.aspect = w / h; c.updateProjectionMatrix(); }
+  }
+
+  /** `fov` is horizontal-ish for 16:9 screens; three.js wants vertical. */
+  setFov(fov: number): void {
+    this.camera.fov = (2 * Math.atan(Math.tan((fov * Math.PI) / 360) * (9 / 16)) * 180) / Math.PI;
+    this.camera.updateProjectionMatrix();
+  }
+
+  shot(slot: Slot, self: boolean, w: number, from: Vec3, ends: Vec3[], yaw: number, pitch: number): void {
+    const muzzle = new Vector3(...from);
+    const side = self ? 0.2 : 0.05;
+    muzzle.x += Math.cos(yaw) * side - Math.sin(yaw) * 0.7;
+    muzzle.z += -Math.sin(yaw) * side - Math.cos(yaw) * 0.7;
+    muzzle.y += (self ? -0.14 : -0.75) + Math.sin(pitch) * 0.6;
+    for (const e of ends) { this.effects.tracer(muzzle, e); this.effects.impact(e); }
+    if (self) { this.kick = w === 0 ? 0.5 : 1; this.flashFor = 0.05; if (w === LAUNCHER) this.shake = Math.max(this.shake, 0.15); }
+    else { this.bodies[slot].shoot(); this.effects.burst([muzzle.x, muzzle.y, muzzle.z], 4, 0xffd27a, 2, 0.12); }
+  }
+
+  boom(at: Vec3): void {
+    this.effects.blast(at);
+    const d = this.camera.position.distanceTo(new Vector3(...at));
+    this.shake = Math.max(this.shake, Math.max(0, 1 - d / 12) * 0.5);
+  }
+
+  /** Moves everything to match the view and draws one frame. */
+  draw(v: View | null, look: { yaw: number; pitch: number }, dt: number): void {
+    this.time += dt;
+    this.effects.update(dt);
+    if (v) this.place(v, look, dt);
+    else {
+      const a = this.time * 0.06;
+      this.camera.position.set(Math.cos(a) * 17, 8.5, Math.sin(a) * 12);
+      this.camera.lookAt(0, 1.5, 0);
+      for (const b of this.bodies) b.root.visible = false;
+      for (const r of this.rockets) r.visible = false;
+      this.pickups.forEach((p) => { p.item.visible = true; this.float(p.item); });
+    }
+    this.gl.clear();
+    this.gl.render(this.scene, this.camera);
+    if (v?.self.alive) { this.gl.clearDepth(); this.gl.render(this.gunScene, this.gunCamera); }
+  }
+
+  private float(item: Object3D): void {
+    item.position.y = 0.45 + Math.sin(this.time * 2.4) * 0.1;
+    item.rotation.y = this.time * 1.5;
+  }
+
+  private place(v: View, look: { yaw: number; pitch: number }, dt: number): void {
+    const s = v.self;
+    // Steps and respawns move the feet at once; the eye follows a little later, except when it is far off.
+    const eye = s.y + EYE_HEIGHT;
+    this.eyeY = Math.abs(eye - this.eyeY) > 1.2 || !s.grounded ? eye : this.eyeY + (eye - this.eyeY) * Math.min(1, dt * 18);
+    this.shake = Math.max(0, this.shake - dt * 1.4);
+    const j = (): number => (Math.random() - 0.5) * this.shake * 0.12;
+    if (s.alive) {
+      this.camera.position.set(s.x, this.eyeY, s.z);
+      this.camera.rotation.set(look.pitch + j(), look.yaw + j(), 0, 'YXZ');
+    } else {
+      // Look down on where we fell.
+      this.camera.position.set(s.x, s.y + 2.6, s.z);
+      this.camera.rotation.set(-0.55, look.yaw, 0, 'YXZ');
+    }
+    const foeSlot: Slot = v.slot === 0 ? 1 : 0;
+    this.bodies[v.slot].root.visible = false;
+    if (!s.alive && s.deaths > 0) this.bodies[v.slot].update(s, dt);
+    else this.bodies[v.slot].update({ ...s, protect: 0 }, 0);
+    if (s.alive) this.bodies[v.slot].root.visible = false;
+    this.bodies[foeSlot].update(v.foe, dt);
+
+    this.pickups.forEach((p, i) => {
+      const ready = v.pickups[i] === 0;
+      p.item.visible = ready;
+      (p.ring.material as MeshBasicMaterial).opacity = ready ? 0.85 : 0.2;
+      if (ready) this.float(p.item);
+    });
+    this.rockets.forEach((r, i) => {
+      const q = v.projectiles[i];
+      r.visible = q !== undefined;
+      if (!q) return;
+      r.position.set(q.x, q.y - 0.15, q.z);
+      r.rotation.set(this.time * 9, 0, this.time * 7);
+      if (Math.random() < 0.5) this.effects.burst([q.x, q.y, q.z], 1, 0x8a8f9a, 0.4, 0.6);
+    });
+    this.placeGun(s, dt);
+  }
+
+  private placeGun(s: PlayerState, dt: number): void {
+    if (s.weapon !== this.lastWeapon) { this.lastWeapon = s.weapon; this.lower = 1; }
+    this.guns.forEach((g, i) => { g.visible = i === s.weapon; });
+    const speed = s.grounded ? Math.hypot(s.vx, s.vz) : 0;
+    this.bob += speed * dt * 1.5;
+    this.kick = Math.max(0, this.kick - dt * 7);
+    this.lower += ((s.reload > 0 ? 0.85 : 0) - this.lower) * Math.min(1, dt * 9);
+    this.flashFor -= dt;
+    this.flash.visible = this.flashFor > 0;
+    const sway = Math.min(1, speed / 7) * 0.012;
+    this.gunRoot.position.set(GUN_REST.x + Math.sin(this.bob) * sway, GUN_REST.y + Math.abs(Math.cos(this.bob)) * sway - this.lower * 0.3, GUN_REST.z + this.kick * 0.09);
+    this.gunRoot.rotation.set(this.kick * 0.12 - this.lower * 0.7, 0.05, 0);
+  }
+
+}
