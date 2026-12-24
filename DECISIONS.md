@@ -26,3 +26,19 @@
 6. The client's own shots are shown at once, but only the host decides hits.
 7. If the connection itself dies while a page is in the background, the client dials the host again and proves who it is with a token from the first handshake.
 8. When a human opponent leaves a room that has "fill with a bot" on, the bot takes the slot and a new match starts, with the room still open.
+
+## 4. Interface and input
+
+1. Mouse aiming works without pointer lock, because the lock can be refused or lost. Arrow keys and F or Enter allow play without a mouse at all.
+2. The touch layer covers the screen and hit-tests buttons itself, so one finger can start on the fire button and keep aiming anywhere.
+3. The rotate prompt appears only during play. Menus work in portrait.
+4. Menus are ordinary HTML with headings, labels, focus handling and spoken announcements (`aria-live`) for scores, connection changes and results. Opponent footsteps, shots and reloads are placed in 3D sound.
+5. Automatic quality only steps down, never back up, so it cannot flicker between two presets.
+
+## 5. Testing
+
+1. Browser tests use a private PeerServer and never contact the public broker.
+2. For complete matches, the debug hook suggests moves and the test turns them into DOM input events in the page. Separate tests use the browser's own keyboard, mouse and three-finger touch input.
+3. Bot matches in browser tests run at twice normal speed. Online matches always run at normal speed.
+4. Playwright's WebKit draws in software and manages about 20 fps at an iPhone's 3x pixel density, against 1.4 ms per frame spent in the game's own code. The complete WebKit match therefore runs in the iPhone viewport at 1x; the layout tests run at 3x.
+5. Playwright's WebKit is not used for the online tests, which use Chromium for both the phone and the desktop page.

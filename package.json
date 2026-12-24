@@ -10,7 +10,9 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "test": "vitest run",
-    "e2e": "playwright test"
+    "e2e": "vite build && playwright test",
+    "shots": "vite build && node tools/node/shots.mjs",
+    "check": "tsc --noEmit && tsc -p tsconfig.sim.json && eslint . && vitest run && vite build"
   },
   "dependencies": {
     "peerjs": "^1.5.5",

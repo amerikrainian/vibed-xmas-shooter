@@ -17,6 +17,7 @@ interface Parts { game: Game; renderer: Renderer; assets: Assets; audio: Audio; 
 export function install({ game, renderer, assets, audio, settings, ui, online }: Parts): void {
   const shown: World = createWorld(1);
   let coach: Bot | null = null;
+  let asked = 0;
   const api = {
     state: () => ({
       screen: ui.current, view: game.view, status: game.session?.status ?? null, look: { yaw: game.input.yaw, pitch: game.input.pitch }, weapon: game.input.weapon,
@@ -29,7 +30,18 @@ export function install({ game, renderer, assets, audio, settings, ui, online }:
       if (coach?.difficulty !== level) coach = new Bot(v.slot, level, 5);
       const me = { ...v.self, yaw: game.input.yaw, pitch: game.input.pitch };
       Object.assign(shown, { phase: v.phase, players: v.slot === 0 ? [me, v.foe] : [v.foe, me], pickups: [...v.pickups] });
-      return coach.think(shown);
+      // One thought per sim tick since the last question, so advice is as good at 15 fps as at 60.
+      const now = performance.now();
+      const steps = Math.min(12, Math.max(1, Math.round(((now - asked) / 1000) * 60 * game.speed)));
+      asked = now;
+      let out = coach.think(shown);
+      for (let i = 1; i < steps; i++) {
+        me.yaw = out.yaw;
+        me.pitch = out.pitch;
+        const next = coach.think(shown);
+        out = { ...next, fire: next.fire || out.fire, jump: next.jump || out.jump, reload: next.reload || out.reload };
+      }
+      return out;
     },
     /** Fast-forward, for bot matches only. */
     setSpeed(n: number): void { if (!online()) game.speed = Math.min(8, Math.max(0.1, n)); },

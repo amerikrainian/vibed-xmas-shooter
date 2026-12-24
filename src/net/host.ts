@@ -13,6 +13,7 @@ const MAX_QUEUE = 8;
 const MAX_REPEAT = 15;
 const MAX_PACKETS_PER_SECOND = 240;
 const MAX_BAD = 30;
+const HELLO_MS = 8_000;
 
 /** Per-peer input buffer: exactly one input is consumed per tick, so sending faster never moves faster. */
 export class InputQueue {
@@ -120,6 +121,8 @@ export class HostMatch implements Session {
     let since = 0;
     let bad = 0;
     let mine: Remote | null = null;
+    // Connections that never introduce themselves, or were refused, must not hold a place.
+    const timer = setTimeout(() => { if (!mine) t.close(); }, HELLO_MS);
     const invalid = (): void => { if (++bad > MAX_BAD) t.close(); };
     t.bind({
       event: (d) => {
@@ -140,6 +143,7 @@ export class HostMatch implements Session {
       },
       closed: () => {
         this.candidates--;
+        clearTimeout(timer);
         if (mine && mine === this.remote) mine.linked = false;
       },
     });

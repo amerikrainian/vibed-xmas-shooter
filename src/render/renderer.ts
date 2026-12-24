@@ -42,6 +42,7 @@ export class Renderer {
   constructor(canvas: HTMLCanvasElement, assets: Assets) {
     this.gl = new WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     this.gl.autoClear = false;
+    this.gl.info.autoReset = false; // two passes make one frame
     this.gl.shadowMap.type = PCFShadowMap;
     this.scene.background = new Color(SKY);
     this.scene.fog = new Fog(SKY, 32, 90);
@@ -150,6 +151,7 @@ export class Renderer {
       for (const r of this.rockets) r.visible = false;
       this.pickups.forEach((p) => { p.item.visible = true; this.float(p.item); });
     }
+    this.gl.info.reset();
     this.gl.clear();
     this.gl.render(this.scene, this.camera);
     if (v?.self.alive) { this.gl.clearDepth(); this.gl.render(this.gunScene, this.gunCamera); }

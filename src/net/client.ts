@@ -13,6 +13,7 @@ export const INTERP_TICKS = 6;
 const REDUNDANCY = 5;
 const MAX_PENDING = 90;
 const REDIAL_MS = 1500;
+const WELCOME_MS = 10_000;
 const TICKS_PER_MS = TICK_RATE / 1000;
 
 export interface ClientOptions { redial?: () => Promise<Transport>; seed?: number }
@@ -156,7 +157,11 @@ export class ClientMatch implements Session {
   /** True while the match may advance. */
   private checkLink(): boolean {
     const s = this.status;
-    if (s.link === 'waiting') return this.linked;
+    if (s.link === 'waiting') {
+      // Connected, but the host never answered the hello.
+      if (!this.linked || this.now - this.heard > WELCOME_MS) { this.finish('timeout'); return false; }
+      return true;
+    }
     const hostPaused = this.latest?.paused ?? false;
     const quiet = this.now - this.heard >= SILENCE_MS;
     if (this.linked && !this.foeAway && !this.selfAway && !quiet) {
