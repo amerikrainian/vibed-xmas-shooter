@@ -19,8 +19,8 @@ test('real keyboard and mouse input moves, turns, fires, switches and pauses', a
   await playing(page);
   const a = await state(page);
   expect(a.audio).toBe(true);
-  await page.mouse.move(600, 350);
-  await page.mouse.move(700, 340, { steps: 4 });
+  await page.mouse.move(300, 180);
+  await page.mouse.move(400, 170, { steps: 4 });
   await page.keyboard.down('w');
   await page.mouse.down();
   await page.waitForTimeout(700);
@@ -35,6 +35,7 @@ test('real keyboard and mouse input moves, turns, fires, switches and pauses', a
   expect(b.view!.self.weapon).toBe(1);
   await page.keyboard.press('Escape');
   await shown(page, 'pause');
+  await page.waitForTimeout(500); // let the frame that applies the pause be drawn
   const c = (await state(page)).view!;
   await page.waitForTimeout(500);
   expect((await state(page)).view).toEqual(c);
@@ -48,9 +49,11 @@ test('the sim runs at the same speed whatever the frame rate', async ({ page }) 
   await open(page);
   await page.evaluate(() => {
     const raf = window.requestAnimationFrame.bind(window);
-    let n = 0;
-    // Drop three frames out of four: about 15 fps.
-    const slow = (f: FrameRequestCallback): number => raf((t) => { if (++n % 4 === 0) f(t); else slow(f); });
+    // This is about the clock, so the machine's drawing speed must not matter.
+    Object.assign(window.__arena.renderer, { draw: () => undefined });
+    let last = 0;
+    // At most one frame every 65 ms: about 15 fps.
+    const slow = (f: FrameRequestCallback): number => raf((t) => { if (t - last >= 65) { last = t; f(t); } else slow(f); });
     window.requestAnimationFrame = slow;
   });
   await page.click('#play-bot');

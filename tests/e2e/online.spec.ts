@@ -68,8 +68,7 @@ test('pauses while one page is in the background, resumes, and reports leaving',
   await shown(guest, 'pause');
   const tick = (): Promise<number> => host.evaluate(() => (window.__arena as unknown as { game: { session: { world: { tick: number } } } }).game.session.world.tick);
   const t = await tick();
-  await host.waitForTimeout(500);
-  expect(await tick()).toBeGreaterThan(t + 15);
+  await expect.poll(tick, { timeout: 10_000 }).toBeGreaterThan(t + 60);
   await guest.click('#leave');
   await shown(host, 'message');
   await expect(host.locator('#message-title')).toHaveText('Opponent left');

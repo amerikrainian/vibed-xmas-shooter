@@ -44,6 +44,10 @@ jobs:
 
   browser-tests:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -52,11 +56,11 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npx playwright install --with-deps chromium webkit
-      - run: npm run e2e
+      - run: npm run e2e -- --shard=${{ matrix.shard }}/5
       - if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: test-results
+          name: test-results-${{ matrix.shard }}
           path: test-results
 
   # Software rendering on shared runners is slow, so browser tests report separately and do not hold back a deploy.
