@@ -1,0 +1,222 @@
+import { LAUNCHER, MAX_HP, PROJECTILE_SPEED, WEAPONS, secs, type WeaponId } from './constants';
+import { ARENA, canSee, type Arena } from './arena';
+import { anglesTo, clamp, rand, wrapAngle } from './math';
+import { arenaNav, walk, type Nav } from './nav';
+import { neutralInput } from './player';
+import type { PlayerInput, Slot, Vec3, World } from './types';
+import { eyeOf, other } from './world';
+
+export type Difficulty = 'easy' | 'medium' | 'hard';
+interface Skill { react: number; error: number; turn: number; trigger: number; burst: number; rest: number; strafe: number; launcher: boolean }
+const SKILL: Record<Difficulty, Skill> = {
+  easy: { react: secs(0.75), error: 0.085, turn: 0.05, trigger: 0.1, burst: 18, rest: 45, strafe: 0.45, launcher: false },
+  medium: { react: secs(0.4), error: 0.045, turn: 0.09, trigger: 0.07, burst: 40, rest: 24, strafe: 0.8, launcher: true },
+  hard: { react: secs(0.18), error: 0.02, turn: 0.17, trigger: 0.05, burst: 90, rest: 8, strafe: 1, launcher: true },
+};
+
+/** Reads the world like a player would and answers with a PlayerInput. Never writes to the world. */
+export class Bot {
+  private readonly rnd: { rng: number };
+  private readonly nav: Nav;
+  private path: number[] = [];
+  private pathAge = 0;
+  private goal = -1;
+  private seen = 0;
+  private lastSeen: Vec3 | null = null;
+  private err = { yaw: 0, pitch: 0, ticks: 0 };
+  private strafe = { dir: 1, ticks: 0 };
+  private burst = 0;
+  private weapon: WeaponId = 0;
+  private weaponTicks = 0;
+  private anchor = { x: 0, z: 0, ticks: 0 };
+  private unstick = 0;
+  private roam = -1;
+
+  constructor(private readonly slot: Slot, readonly difficulty: Difficulty, seed: number, private readonly arena: Arena = ARENA) {
+    this.rnd = { rng: seed | 0 };
+    this.nav = arenaNav();
+  }
+
+  think(w: World): PlayerInput {
+    const me = w.players[this.slot];
+    const foe = w.players[other(this.slot)];
+    const skill = SKILL[this.difficulty];
+    const input = neutralInput(me.yaw, me.pitch, this.weapon);
+    if (!me.alive || w.phase !== 'playing') {
+      this.path = [];
+      this.seen = 0;
+      this.lastSeen = null;
+      this.weapon = 0;
+      this.anchor.ticks = 0;
+      return { ...input, weapon: 0 };
+    }
+
+    const visible = foe.alive && canSee(this.arena, eyeOf(me), [foe.x, foe.y + 1.1, foe.z]);
+    this.seen = visible ? this.seen + 1 : Math.max(0, this.seen - 3);
+    if (visible) this.lastSeen = [foe.x, foe.y, foe.z];
+    if (!foe.alive) this.lastSeen = null;
+    const dist = Math.hypot(foe.x - me.x, foe.y - me.y, foe.z - me.z);
+    const engaged = visible && this.seen > skill.react;
+
+    this.chooseWeapon(w, dist, engaged, skill);
+    input.weapon = this.weapon;
+    const def = WEAPONS[me.weapon];
+    if (!visible && me.mag[me.weapon] < def.mag * 0.5) input.reload = true;
+
+    // Travel
+    const goal = this.chooseGoal(w, visible);
+    let dir = this.follow(me, goal);
+    const wantsPickup = goal.pickup;
+    if (visible && !wantsPickup && dist < (me.weapon === 1 ? 5 : 13)) dir = this.sidestep(me, foe, dist, skill);
+    else if (visible && !wantsPickup) dir = this.blend(dir, this.sidestep(me, foe, dist, skill), 0.45 * skill.strafe);
+
+    // Look
+    let look: { yaw: number; pitch: number };
+    if (engaged || (visible && this.seen > skill.react / 2)) {
+      const t = me.weapon === LAUNCHER ? dist / PROJECTILE_SPEED : 0;
+      const aimY = me.weapon === LAUNCHER && foe.grounded ? 0.25 : 1.1;
+      look = anglesTo(foe.x + foe.vx * t - me.x, foe.y + aimY - (me.y + 1.6), foe.z + foe.vz * t - me.z);
+      if (--this.err.ticks <= 0) {
+        const moving = 0.6 + 0.6 * Math.min(1, Math.hypot(foe.vx, foe.vz) / 7);
+        const scale = skill.error * moving;
+        this.err = { yaw: (rand(this.rnd) * 2 - 1) * scale * 1.6, pitch: (rand(this.rnd) * 2 - 1) * scale, ticks: 12 + Math.floor(rand(this.rnd) * 18) };
+      }
+      look.yaw += this.err.yaw;
+      look.pitch += this.err.pitch;
+    } else if (this.lastSeen && Math.hypot(this.lastSeen[0] - me.x, this.lastSeen[2] - me.z) > 1.5) {
+      look = anglesTo(this.lastSeen[0] - me.x, this.lastSeen[1] - me.y, this.lastSeen[2] - me.z);
+    } else look = dir ? { yaw: Math.atan2(-dir[0], -dir[1]), pitch: 0 } : { yaw: me.yaw + 0.03, pitch: 0 };
+    const dy = wrapAngle(look.yaw - me.yaw);
+    const dp = look.pitch - me.pitch;
+    input.yaw = wrapAngle(me.yaw + clamp(dy * 0.35, -skill.turn, skill.turn));
+    input.pitch = me.pitch + clamp(dp * 0.35, -skill.turn, skill.turn);
+
+    if (engaged && Math.abs(dy) < skill.trigger && Math.abs(dp) < skill.trigger && dist < (me.weapon === 1 ? 14 : 60)) {
+      if (this.burst > 0 && !(me.weapon === LAUNCHER && dist < 4)) input.fire = true;
+      if (--this.burst < -skill.rest) this.burst = Math.ceil(skill.burst * (0.6 + rand(this.rnd) * 0.8));
+    } else if (this.burst <= 0) this.burst++;
+
+    // Unstick
+    if (Math.hypot(me.x - this.anchor.x, me.z - this.anchor.z) > 0.8) this.anchor = { x: me.x, z: me.z, ticks: 0 };
+    else if (++this.anchor.ticks > 75) {
+      this.anchor.ticks = 0;
+      this.unstick = 25;
+      this.path = [];
+      this.roam = -1;
+      this.strafe = { dir: -this.strafe.dir, ticks: 40 };
+    }
+    if (this.unstick > 0) {
+      this.unstick--;
+      const a = rand(this.rnd) * 0.6 + this.anchor.x * 7;
+      dir = [Math.cos(a), Math.sin(a)];
+      input.jump = this.unstick === 20;
+    } else if (visible && this.difficulty !== 'easy' && rand(this.rnd) < 0.006) input.jump = true;
+
+    if (dir) {
+      const s = Math.sin(input.yaw);
+      const c = Math.cos(input.yaw);
+      input.fwd = clamp(-s * dir[0] - c * dir[1], -1, 1);
+      input.right = clamp(c * dir[0] - s * dir[1], -1, 1);
+    }
+    return input;
+  }
+
+  private chooseWeapon(w: World, dist: number, engaged: boolean, skill: Skill): void {
+    const me = w.players[this.slot];
+    if (this.weaponTicks > 0) this.weaponTicks--;
+    const has = (i: WeaponId): boolean => me.mag[i] + me.reserve[i] > 0;
+    if (this.weaponTicks > 0 && has(this.weapon)) return;
+    let want: WeaponId = 0;
+    if (dist < 7 && has(1)) want = 1;
+    else if (engaged && skill.launcher && dist > 6 && dist < 16 && has(LAUNCHER) && rand(this.rnd) < 0.35) want = LAUNCHER;
+    if (!has(want)) want = has(0) ? 0 : has(1) ? 1 : LAUNCHER;
+    if (want !== this.weapon) this.weapon = want;
+    this.weaponTicks = 90;
+  }
+
+  private chooseGoal(w: World, visible: boolean): { node: number; pickup: boolean } {
+    const me = w.players[this.slot];
+    const lowAmmo = me.mag[0] + me.reserve[0] < 24;
+    const nearest = (kind: 'health' | 'ammo'): number => {
+      let best = -1;
+      let bd = Infinity;
+      this.arena.pickups.forEach((p, i) => {
+        if (p.kind !== kind || w.pickups[i]! > 60) return;
+        const d = Math.hypot(p.x - me.x, p.z - me.z) + Math.abs(p.y - me.y) * 2;
+        if (d < bd) { bd = d; best = i; }
+      });
+      return best;
+    };
+    let pick = -1;
+    if (me.hp < (visible ? 35 : 70)) pick = nearest('health');
+    if (pick < 0 && lowAmmo) pick = nearest('ammo');
+    if (pick >= 0) {
+      const p = this.arena.pickups[pick]!;
+      return { node: this.nav.nearest(p.x, p.y, p.z), pickup: true };
+    }
+    if (this.lastSeen) {
+      const n = this.nav.nearest(...this.lastSeen);
+      if (visible || Math.hypot(this.lastSeen[0] - me.x, this.lastSeen[2] - me.z) > 1.5) return { node: n, pickup: false };
+      this.lastSeen = null;
+    }
+    // Nothing known: patrol pickups, since that is where the opponent is likely to go.
+    const here = this.roam >= 0 ? this.nav.nodes[this.roam]! : null;
+    if (!here || Math.hypot(here.x - me.x, here.z - me.z) < 1.2) {
+      const spots = me.hp < MAX_HP ? this.arena.pickups : [...this.arena.pickups, ...this.arena.spawns];
+      const s = spots[Math.floor(rand(this.rnd) * spots.length)]!;
+      this.roam = this.nav.nearest(s.x, s.y, s.z);
+    }
+    return { node: this.roam, pickup: false };
+  }
+
+  private follow(me: { x: number; y: number; z: number; grounded: boolean }, goal: { node: number; pickup: boolean }): [number, number] | null {
+    if (--this.pathAge <= 0 || this.path.length === 0 || goal.node !== this.goal) {
+      if (me.grounded && (this.pathAge <= 0 || this.path.length === 0)) {
+        this.goal = goal.node;
+        this.path = this.nav.path(this.nav.nearest(me.x, me.y, me.z), goal.node);
+        this.pathAge = 30;
+      }
+    }
+    // Skip ahead to the furthest of the next few nodes that can be reached in a straight line.
+    if (me.grounded)
+      for (let i = Math.min(4, this.path.length - 1); i > 0; i--) {
+        const n = this.nav.nodes[this.path[i]!]!;
+        const y = walk(this.arena, me.x, me.y, me.z, n.x, n.z, 0.5);
+        if (y !== null && Math.abs(y - n.y) < 0.5) { this.path.splice(0, i); break; }
+      }
+    const next = this.path[0] === undefined ? null : this.nav.nodes[this.path[0]]!;
+    if (!next) return null;
+    const dx = next.x - me.x;
+    const dz = next.z - me.z;
+    const d = Math.hypot(dx, dz);
+    if (d < 0.35) {
+      this.path.shift();
+      if (this.path.length > 0) return this.follow(me, goal);
+      return null;
+    }
+    return [dx / d, dz / d];
+  }
+
+  private sidestep(me: { x: number; y: number; z: number }, foe: { x: number; z: number }, dist: number, skill: Skill): [number, number] {
+    if (--this.strafe.ticks <= 0) this.strafe = { dir: rand(this.rnd) < 0.5 ? 1 : -1, ticks: 25 + Math.floor(rand(this.rnd) * 50) };
+    const fx = (foe.x - me.x) / Math.max(0.01, dist);
+    const fz = (foe.z - me.z) / Math.max(0.01, dist);
+    const push = dist < 3 ? -0.5 : dist > 8 ? 0.4 : 0;
+    let x = -fz * this.strafe.dir * skill.strafe + fx * push;
+    let z = fx * this.strafe.dir * skill.strafe + fz * push;
+    if (walk(this.arena, me.x, me.y, me.z, me.x + x * 0.8, me.z + z * 0.8, 4) === null) {
+      this.strafe.dir = -this.strafe.dir;
+      x = -x;
+      z = -z;
+    }
+    return [x, z];
+  }
+
+  private blend(a: [number, number] | null, b: [number, number], k: number): [number, number] {
+    if (!a) return b;
+    const x = a[0] * (1 - k) + b[0] * k;
+    const z = a[1] * (1 - k) + b[1] * k;
+    const l = Math.max(1, Math.hypot(x, z));
+    return [x / l, z / l];
+  }
+}
