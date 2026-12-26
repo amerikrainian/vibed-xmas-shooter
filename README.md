@@ -49,11 +49,21 @@ Each of the eight places has its own character, and players without a name go by
 
 ## 2. Playing online
 
-1. Choose the number of players and teams, then "Create online room", and send the link. Tick "Fill empty places with bots" to play while you wait.
-2. The others open the link and choose "Join match". Without bots, a room for more than two waits in a lobby until it is full or the host starts the match. Later players join the running match.
+1. Choose the number of players and teams, then "Create online room", and tell the others the code or send the link. Tick "Fill empty places with bots" to play while you wait.
+2. The others open the link and choose "Join match", or enter the 6-digit room code, which joins after the last digit. "Paste and join" takes a code or link from the clipboard. Without bots, a room for more than two waits in a lobby until it is full or the host starts the match. Later players join the running match.
 3. With two players, the match pauses for up to 15 seconds if either leaves the page, and then ends. With more, it goes on: a bot covers for the missing player if bots are on, and after 15 seconds their place is free again. If the host is away, everyone waits.
 
 The menu pauses bot matches, but not online ones.
+
+### 2.1 Playing with the same person again
+
+After a two-player online match, both devices remember each other. From then on the main menu has a "Play with" button for the latest opponent, and "Friends" lists up to eight. When both players choose each other, in any order, the match starts. No code is needed. This is stored only in the browser, so clearing its data or moving to another device forgets it; playing once with a code brings it back.
+
+### 2.2 Full screen on iPhone
+
+Safari on iPhone does not let a page hide its toolbars, so a thumb that looks around can touch them. To get rid of them, open the Share menu (in some versions inside the More menu), choose "Add to Home Screen", leave "Open as Web App" on, and start the game from the new icon. "Full screen" in the main menu explains the same.
+
+Invitation links still open in the browser. In the Home Screen game, enter the code, use "Paste and join", or choose a friend. Settings and friends are stored separately from the browser's.
 
 ## 3. Development
 
@@ -84,7 +94,7 @@ Adding `?debug` to the address of a production build loads the same hook as `win
 
 ### 3.2 Assets
 
-`node tools/node/build-assets.mjs` copies the chosen files from unpacked Kenney packs in `assets-src/` (not in the repository) to `public/assets/`, converts the sounds, and writes `CREDITS.md`. See `DECISIONS.md` for where the packs come from.
+`node tools/node/build-assets.mjs` copies the chosen files from unpacked Kenney packs in `assets-src/` (not in the repository) to `public/assets/`, converts the sounds, and writes `CREDITS.md`. `node tools/node/build-icons.mjs` draws the Home Screen icons. See `DECISIONS.md` for where the packs come from.
 
 ## 4. Architecture
 
@@ -131,6 +141,8 @@ Online, the host's browser runs the simulation:
 4. Direct connections reveal IP addresses between the host and each guest, as with any peer-to-peer game.
 5. If the host closes the page, the match is over. There is no host migration.
 6. Testing on phones was done with emulated devices (WebKit and Chromium), not real ones.
+
+7. On some iOS versions a Home Screen game started sideways leaves a blank strip on the screen (WebKit bug 336512). Turning the phone upright and back removes it until the next start.
 
 ## 8. Credits
 

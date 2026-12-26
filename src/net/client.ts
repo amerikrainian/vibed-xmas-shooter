@@ -6,7 +6,7 @@ import { clonePlayer, neutralInput, stepPlayer } from '../sim/player';
 import type { Phase, PlayerInput, PlayerState, SimEvent, Slot, Vec3 } from '../sim/types';
 import { eyeOf, hitBox, hostile, traceShot, type Target } from '../sim/world';
 import { PROTOCOL, decodeMessage, decodeSnapshot, encodeInputs, encodeMessage, quantizeInput, type Message, type Snapshot, type WireInput } from './protocol';
-import { RECONNECT_MS, SILENCE_MS, newStatus, type EndReason, type Seat, type Session, type SessionStatus, type View } from './session';
+import { RECONNECT_MS, SILENCE_MS, newStatus, type EndReason, type Pairing, type Seat, type Session, type SessionStatus, type View } from './session';
 import type { Transport } from './transport';
 
 /** Everyone else is drawn this far in the past so there are nearly always two snapshots to blend. */
@@ -17,7 +17,7 @@ const REDIAL_MS = 1500;
 const WELCOME_MS = 10_000;
 const TICKS_PER_MS = TICK_RATE / 1000;
 
-export interface ClientOptions { redial?: () => Promise<Transport>; seed?: number; name?: string }
+export interface ClientOptions { redial?: () => Promise<Transport>; seed?: number; name?: string; pairing?: Pairing }
 
 /** Joins a hosted match: predicts the local player, reconciles with the host, interpolates everyone else. */
 export class ClientMatch implements Session {
@@ -72,6 +72,7 @@ export class ClientMatch implements Session {
     this.heard = this.now;
     switch (m.t) {
       case 'welcome':
+        if (this.token === '' && this.opts.pairing) this.transport.sendEvent(encodeMessage({ t: 'pair', id: this.opts.pairing.id, code: '' }));
         this.token = m.token;
         this.slot = m.slot;
         this.hostAway = false;
@@ -82,6 +83,7 @@ export class ClientMatch implements Session {
       case 'away': this.hostAway = true; break;
       case 'back': this.hostAway = false; break;
       case 'roster': this.roster = m.seats; break;
+      case 'pair': if (m.code) this.opts.pairing?.keep(m.id, m.code, this.roster[0]?.name ?? ''); break;
       case 'rematch': this.status.rematch.others = true; break;
       case 'events':
         for (const e of m.ev) {

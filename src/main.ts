@@ -1,10 +1,12 @@
 import { Audio } from './audio/audio';
+import { Friends, friendName, type Friend } from './friends';
 import { Game } from './game/game';
 import { Input } from './input/input';
 import { ClientMatch } from './net/client';
-import { loadNetConfig } from './net/config';
+import { findRoom, randomCode, spaced } from './net/codes';
+import { loadNetConfig, type NetConfig } from './net/config';
 import { HostMatch } from './net/host';
-import { Dialler, NetError, createRoom, randomCode, validRoom, type NetErrorCode, type Room } from './net/peer';
+import { Dialler, NetError, createRoom, type NetErrorCode, type Room } from './net/peer';
 import { nameOf, type EndReason, type Seat, type SessionStatus, type View } from './net/session';
 import { makeRules } from './sim/world';
 import { MAX_MAP } from './sim/mapgen';
@@ -17,6 +19,11 @@ import { Hud, leader, scoreboard } from './ui/hud';
 import { $, Ui } from './ui/ui';
 
 const settings = loadSettings();
+const friends = new Friends({
+  // Even naming localStorage can throw where storage is blocked.
+  getItem: (k) => localStorage.getItem(k),
+  setItem: (k, v) => { localStorage.setItem(k, v); },
+});
 const ui = new Ui();
 const audio = new Audio();
 const hud = new Hud();
@@ -24,6 +31,8 @@ const assets = new Assets();
 const governor = new QualityGovernor();
 let room: Room | null = null;
 let dialler: Dialler | null = null;
+/** Whom the open room is for, if it is not an ordinary one. */
+let waitingFor: Friend | null = null;
 let attempt = 0;
 let lastLink: SessionStatus['link'] | null = null;
 let overShown = false;
@@ -34,7 +43,8 @@ let lobbyShown = '';
 const needsInstall = /iPhone|iPod/.test(navigator.userAgent) && !(navigator as { standalone?: boolean }).standalone && !matchMedia('(display-mode: standalone)').matches;
 
 const NET_TEXT: Record<NetErrorCode, [string, string]> = {
-  'invalid-room': ['That is not a valid room', 'Room codes have 8 letters and numbers. Check the link or code and try again.'],
+  'invalid-room': ['That is not a valid room', 'Room codes have 6 digits. Check the link or code and try again.'],
+  taken: ['Could not open the room', 'It is in use. Wait a minute and try again.'],
   'room-not-found': ['Room not found', 'The host may have closed it, or the link may be old. Ask for a new link.'],
   broker: ['Could not reach the matchmaking service', 'Check your internet connection and try again. Bot matches work without it.'],
   blocked: ['Could not connect to the other player', 'One of the networks does not allow direct connections. Try a different network, such as a phone hotspot instead of office or school Wi-Fi.'],
@@ -100,8 +110,8 @@ function run(renderer: Renderer): void {
     const local = !online();
     if (h && local) h.paused = true;
     $('pause-title').textContent = local ? 'Paused' : 'Menu';
-    $('pause-note').textContent = local ? '' : 'The match goes on while this menu is open.';
-    $('pause-copy').hidden = room === null;
+    $('pause-note').textContent = local ? '' : `The match goes on while this menu is open.${room && !waitingFor ? ` Room code ${spaced(room.code)}.` : ''}`;
+    $('pause-copy').hidden = room === null || waitingFor !== null;
     $('pause-team').hidden = !game.view?.rules.teams;
     if (game.view) scoreboard($<HTMLTableElement>('pause-scores'), game.view, game.session.roster);
     $('screens').classList.add('dim');
@@ -110,14 +120,14 @@ function run(renderer: Renderer): void {
   function closeNetwork(): void {
     room?.close();
     dialler?.close();
-    room = dialler = null;
+    room = dialler = waitingFor = null;
   }
   function toMenu(): void {
     attempt++;
     game.stop();
     // A goodbye needs a moment to leave before the connection goes.
     const [r, d] = [room, dialler];
-    room = dialler = null;
+    room = dialler = waitingFor = null;
     setTimeout(() => { r?.close(); d?.close(); }, 500);
     input.setActive(false);
     if (document.pointerLockElement) document.exitPointerLock();
@@ -130,14 +140,15 @@ function run(renderer: Renderer): void {
     roster = [];
     lobbyShown = '';
     if (location.hash) history.replaceState(null, '', location.pathname + location.search);
+    showFriends();
     ui.show('main');
   }
 
   // --- starting matches ---
   const asked = new URLSearchParams(location.search);
   const forcedMap = asked.has('debug') && asked.has('map') ? { map: Math.min(MAX_MAP, Math.max(0, Math.floor(Number(asked.get('map'))) || 0)) } : {};
-  const newMatch = (rules: Rules, online: boolean, fill: boolean): HostMatch =>
-    new HostMatch({ seed: (Math.random() * 2 ** 31) | 0, rules, online, name: settings.name, ...forcedMap, bot: fill ? settings.difficulty : null, makeToken: () => randomCode(24) });
+  const newMatch = (rules: Rules, online: boolean, fill: boolean, friend?: Friend): HostMatch =>
+    new HostMatch({ seed: (Math.random() * 2 ** 31) | 0, rules, online, name: settings.name, ...forcedMap, bot: fill ? settings.difficulty : null, makeToken: () => randomCode(), pairing: friends.pairing(friend) });
   function startBot(): void {
     overShown = false;
     roster = [];
@@ -150,11 +161,13 @@ function run(renderer: Renderer): void {
     const h = host();
     const size = seats.length;
     const here = seats.filter((s) => s.kind === 'human').length;
-    $('lobby-title').textContent = size === 2 ? 'Waiting for an opponent' : 'Waiting for players';
+    $('lobby-title').textContent = waitingFor ? `Waiting for ${friendName(waitingFor)}` : size === 2 ? 'Waiting for an opponent' : 'Waiting for players';
     $('lobby-text').textContent = !h ? `${here} of ${size} players are here. The host starts the match.`
-      : size === 2 ? 'Send this link. The match starts when it is opened.'
-        : `Send this link. ${here} of ${size} players are here. The match starts when everyone is, or when you start it.`;
-    $('lobby-invite').hidden = $('lobby-start').hidden = h === null;
+      : waitingFor ? 'The match starts when they choose you in their game.'
+      : size === 2 ? 'Tell your opponent the code, or send the link. The match starts when they join.'
+        : `Tell the others the code, or send the link. ${here} of ${size} players are here. The match starts when everyone is, or when you start it.`;
+    $('lobby-start').hidden = h === null;
+    $('lobby-invite').hidden = h === null || waitingFor !== null;
     $('lobby-players').hidden = size === 2;
     if (size === 2) $('lobby-start').hidden = true;
     $<HTMLButtonElement>('lobby-start').disabled = !h?.canStart;
@@ -175,40 +188,109 @@ function run(renderer: Renderer): void {
     ui.show('lobby');
   }
 
+  /** Opens a room and starts hosting in it, unless attempt `mine` has been given up by then. */
+  async function openRoom(config: NetConfig, mine: number, match: HostMatch, friend?: Friend): Promise<void> {
+    const made = await createRoom(config, (t) => { match.accept(t); }, friend && { code: friend.code, token: friends.secret });
+    if (mine !== attempt) { made.close(); return; }
+    room = made;
+    waitingFor = friend ?? null;
+    overShown = false;
+    roster = [];
+    game.start(match);
+    $<HTMLInputElement>('room-link').value = link();
+    $('lobby-code').textContent = spaced(made.code);
+  }
+  async function dialRoom(config: NetConfig, mine: number, code: string): Promise<void> {
+    const d = new Dialler(config, code);
+    dialler = d;
+    const t = await d.dial();
+    if (mine !== attempt) { t.close(); d.close(); return; }
+    overShown = false;
+    roster = [];
+    game.start(new ClientMatch(t, { redial: () => d.dial(), seed: Date.now() | 0, name: settings.name, pairing: friends.pairing() }));
+    play();
+  }
+
   async function startHost(): Promise<void> {
     const mine = ++attempt;
     closeNetwork();
     busy('Creating room…');
     try {
-      const config = await loadNetConfig();
       const match = newMatch(makeRules(Math.max(2, settings.players), settings.teams), true, settings.fillBot);
-      const made = await createRoom(config, (t) => { match.accept(t); });
-      if (mine !== attempt) { made.close(); return; }
-      room = made;
-      overShown = false;
-      roster = [];
-      game.start(match);
-      $<HTMLInputElement>('room-link').value = link();
-      if (settings.fillBot) { play(); hud.feed('Room open. Copy the link from the menu'); } else showLobby(null, match.roster);
+      await openRoom(await loadNetConfig(), mine, match);
+      if (mine !== attempt || !room) return;
+      if (settings.fillBot) { play(); hud.feed(`Room open. The code is ${room.code}`); ui.say(`Room open. The code is ${spaced(room.code)}.`); } else showLobby(null, match.roster);
     } catch (e) { if (mine === attempt) fail(e); }
   }
 
   async function join(text: string): Promise<void> {
-    const code = (/room=([^&\s]*)/.exec(text)?.[1] ?? text).trim().toLowerCase();
-    if (!validRoom(code)) { fail(new NetError('invalid-room')); return; }
+    const code = findRoom(text);
+    if (code === null) { fail(new NetError('invalid-room')); return; }
     const mine = ++attempt;
     closeNetwork();
     busy('Connecting…');
+    try { await dialRoom(await loadNetConfig(), mine, code); } catch (e) { if (mine === attempt) fail(e); }
+  }
+  async function pasteAndJoin(): Promise<void> {
+    const mine = ++attempt;
+    let text: string;
+    try { text = await navigator.clipboard.readText(); } catch {
+      if (mine === attempt) ui.message('Could not paste', 'The browser did not allow it. Paste into the room code field instead.');
+      return;
+    }
+    if (mine !== attempt) return;
+    if (findRoom(text) === null) ui.message('Nothing to join', 'There is no room code or link on the clipboard. Copy the invitation first.');
+    else await join(text);
+  }
+
+  // --- friends ---
+  /** Whoever comes first opens the room that both know, and the other finds it taken and joins. */
+  async function meet(f: Friend): Promise<void> {
+    const mine = ++attempt;
+    closeNetwork();
+    busy(`Looking for ${friendName(f)}…`);
+    const is = (e: unknown, code: NetErrorCode): boolean => e instanceof NetError && e.code === code;
     try {
-      const d = new Dialler(await loadNetConfig(), code);
-      dialler = d;
-      const t = await d.dial();
-      if (mine !== attempt) { t.close(); d.close(); return; }
-      overShown = false;
-      roster = [];
-      game.start(new ClientMatch(t, { redial: () => d.dial(), seed: Date.now() | 0, name: settings.name }));
-      play();
+      const config = await loadNetConfig();
+      for (let left = 4; mine === attempt; left--) {
+        try {
+          const match = newMatch(makeRules(2), true, false, f);
+          await openRoom(config, mine, match, f);
+          if (mine === attempt) showLobby(null, match.roster);
+          return;
+        } catch (e) { if (!is(e, 'taken')) throw e; }
+        if (mine !== attempt) return;
+        // Their room can close between the two steps, for example when they have just left a match.
+        try { await dialRoom(config, mine, f.code); return; } catch (e) { if (!is(e, 'room-not-found') || left <= 1) throw e; }
+        if (mine !== attempt) return;
+        closeNetwork();
+        await new Promise((ok) => { setTimeout(ok, 500); });
+      }
     } catch (e) { if (mine === attempt) fail(e); }
+  }
+  function showFriends(): void {
+    const last = friends.list[0];
+    $('friends-row').hidden = !last;
+    if (last) $('friend-play').textContent = `Play with ${friendName(last)}`;
+    $('friends-list').replaceChildren(...friends.list.map((f) => {
+      const li = document.createElement('li');
+      const button = (text: string, act: () => void): HTMLButtonElement => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.textContent = text;
+        b.addEventListener('click', act);
+        return b;
+      };
+      li.append(button(`Play with ${friendName(f)}`, () => void meet(f)), button('Forget', () => {
+        friends.forget(f.id);
+        showFriends();
+        ui.say(`Forgot ${friendName(f)}.`);
+        // The button that had the focus is gone.
+        ui.show(friends.list.length > 0 ? 'friends' : 'main');
+      }));
+      li.lastElementChild!.setAttribute('aria-label', `Forget ${friendName(f)}`);
+      return li;
+    }));
   }
 
   function busy(text: string): void { $('busy-text').textContent = text; ui.show('busy'); }
@@ -300,6 +382,15 @@ function run(renderer: Renderer): void {
   $('play-bot').addEventListener('click', startBot);
   $('host').addEventListener('click', () => void startHost());
   $('join-form').addEventListener('submit', (e) => { e.preventDefault(); void join($<HTMLInputElement>('join-code').value); });
+  $<HTMLInputElement>('join-code').addEventListener('input', (e) => {
+    // Typing the last digit or pasting an invitation is enough. Deleting is not a wish to join.
+    if (!(e as InputEvent).inputType?.startsWith('delete') && findRoom((e.target as HTMLInputElement).value) !== null) void join((e.target as HTMLInputElement).value);
+  });
+  $('paste-join').hidden = typeof (navigator.clipboard as Clipboard | undefined)?.readText !== 'function';
+  $('paste-join').addEventListener('click', () => void pasteAndJoin());
+  $('friend-play').addEventListener('click', () => { const f = friends.list[0]; if (f) void meet(f); });
+  $('open-friends').addEventListener('click', () => { ui.show('friends'); });
+  showFriends();
   $('invite-join').addEventListener('click', () => void join(location.hash));
   $('busy-cancel').addEventListener('click', toMenu);
   $('lobby-cancel').addEventListener('click', toMenu);
@@ -377,14 +468,15 @@ function run(renderer: Renderer): void {
   };
   requestAnimationFrame(loop);
 
-  const invited = /room=([^&]*)/.exec(location.hash)?.[1];
-  const showInvite = (code: string): void => { $('invite-code').textContent = code; ui.show('invite'); };
-  if (invited !== undefined) { if (validRoom(invited)) showInvite(invited); else ui.message(...NET_TEXT['invalid-room']); } else ui.show('main');
-  addEventListener('hashchange', () => {
-    const c = /room=([^&]*)/.exec(location.hash)?.[1];
-    if (c === undefined || game.session) return;
-    if (validRoom(c)) showInvite(c); else ui.message(...NET_TEXT['invalid-room']);
-  });
+  const showInvite = (): void => {
+    const code = findRoom(location.hash);
+    if (code === null) { ui.message(...NET_TEXT['invalid-room']); return; }
+    $('invite-code').textContent = spaced(code);
+    ui.show('invite');
+  };
+  const invited = (): boolean => location.hash.includes('room=');
+  if (invited()) showInvite(); else ui.show('main');
+  addEventListener('hashchange', () => { if (invited() && !game.session) showInvite(); });
 
   if (import.meta.env.DEV || new URLSearchParams(location.search).has('debug'))
     void import('./game/debug').then((d) => { d.install({ game, renderer, assets, audio, settings, ui, online }); });

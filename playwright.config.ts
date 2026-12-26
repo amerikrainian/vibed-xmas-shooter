@@ -15,7 +15,7 @@ export default defineConfig({
   use: { baseURL: 'http://localhost:4173/vibed-xmas-shooter/', trace: 'retain-on-failure' },
   webServer: { command: 'npx vite preview --port 4173 --strictPort', url: 'http://localhost:4173/vibed-xmas-shooter/', reuseExistingServer: !process.env['CI'] },
   projects: [
-    { name: 'desktop', testMatch: /(desktop|online|errors)\.spec\.ts/, use: { ...devices['Desktop Chrome'], ...desktop, launchOptions: chromium } },
+    { name: 'desktop', testMatch: /(desktop|online|errors|friends)\.spec\.ts/, use: { ...devices['Desktop Chrome'], ...desktop, launchOptions: chromium } },
     { name: 'android', testMatch: /(touch|multitouch)\.spec\.ts/, use: { ...devices['Pixel 7 landscape'], launchOptions: chromium } },
     // Playwright's WebKit composites in software: a 3x screen gives 20 fps and a 1x screen 99. Layout is tested at 3x, the full match at 1x.
     { name: 'iphone', testMatch: /touch\.spec\.ts/, testIgnore: /multitouch/, grepInvert: /completes/, use: { ...devices['iPhone 15 landscape'] } },

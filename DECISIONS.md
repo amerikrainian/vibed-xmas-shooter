@@ -36,6 +36,9 @@
 8. When a human leaves a room that has "fill with bots" on, a bot takes the slot. In a duel a new match starts; a larger one carries on.
 9. A duel waits for an absent player, but a larger match does not, because one closed phone should not stop seven people. For the same reason the host alone decides on a rematch there.
 10. The host talks to every guest directly and guests never talk to each other. That keeps one authority and needs seven connections rather than twenty-eight.
+11. Room codes have 6 digits so that they can be said aloud and typed on a number pad. A stranger could guess one, but rooms are short-lived and all they gain is a place in a match. If a code is in use, the host draws another.
+12. Friends meet in a room whose 24-character code both devices keep after their first duel. Each one first tries to open that room and joins it if it is taken, so nobody has to decide who hosts, and choosing at the same moment works too. The broker gives a device its own room back by a secret token, so a connection that has not timed out yet does not lock it out.
+13. A device never tells which codes it already has for someone. Unless they meet in their own room, a new code replaces the old one, so pretending to be somebody else's device does not reveal where friends meet.
 
 ## 4. Interface and input
 
@@ -45,6 +48,8 @@
 4. Menus are ordinary HTML with headings, labels, focus handling and spoken announcements (`aria-live`) for your own kills and deaths, connection changes and results. Other players' kills appear only in the feed, since with eight players they would drown out everything else. Teammates' footsteps are quieter than enemies'. Opponent footsteps, shots and reloads are placed in 3D sound.
 5. Automatic quality only steps down, never back up, so it cannot flicker between two presets.
 6. The move stick rests visibly above the bottom edge and is never drawn lower than that. Pushing up from the bottom edge is the iPhone's home gesture, which a web page cannot block, so the layout steers thumbs away from it. A touch can still start anywhere on the left.
+7. There is no QR code. The iPhone's camera opens links in Safari rather than in the Home Screen game, which brings the toolbars back, and scanning inside the game would need camera access and a decoder.
+8. Codes are shown with spaces between the digits so that screen readers say them one by one. Fields accept them with or without.
 
 ## 5. Testing
 

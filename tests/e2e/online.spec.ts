@@ -10,7 +10,7 @@ async function pair(browser: Browser, joinWith: 'desktop' | 'touch'): Promise<{ 
   await host.click('#host');
   await shown(host, 'lobby');
   const link = await host.inputValue('#room-link');
-  expect(link).toMatch(/\/vibed-xmas-shooter\/#room=[a-z0-9]{8}$/);
+  expect(link).toMatch(/\/vibed-xmas-shooter\/#room=\d{6}$/);
   const bad2 = await open(guest, new URL(link).hash);
   await shown(guest, 'invite');
   if (joinWith === 'touch') await guest.tap('#invite-join'); else await guest.click('#invite-join');
@@ -40,7 +40,7 @@ test('state channel neither orders nor retransmits', async ({ browser }) => {
     const old = RTCPeerConnection.prototype.createDataChannel;
     RTCPeerConnection.prototype.createDataChannel = function (...a) { const c = old.apply(this, a); made.push(c); return c; };
   });
-  await open(page, '#room=aaaaaaaa');
+  await open(page, '#room=000000');
   await page.click('#invite-join');
   await shown(page, 'message');
   const channels = await page.evaluate(() => (window as unknown as { __channels: RTCDataChannel[] }).__channels.map((c) => ({ label: c.label, ordered: c.ordered, maxRetransmits: c.maxRetransmits })));
@@ -84,7 +84,6 @@ test('a bot fills the slot until a player joins', async ({ browser }) => {
   const guest = await (await browser.newContext()).newPage();
   await open(guest);
   await guest.fill('#join-code', code);
-  await guest.click('#join-form button');
   await playing(guest);
   await expect(host.locator('#foe-name')).toHaveText('Opponent');
   const third = await (await browser.newContext()).newPage();

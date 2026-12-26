@@ -68,4 +68,13 @@ export interface Session {
   dispose(): void;
 }
 
+/** Lets the two players of a duel find each other again without a code. */
+export interface Pairing {
+  /** This device's own name for itself, the same in every match. */
+  id: string;
+  /** The code of the room to meet in next time. Only the host is asked. */
+  makeCode(): string;
+  keep(id: string, code: string, name: string): void;
+}
+
 export const newStatus = (link: SessionStatus['link']): SessionStatus => ({ link, deadline: 0, end: null, rtt: 0, rematch: { self: false, others: false } });

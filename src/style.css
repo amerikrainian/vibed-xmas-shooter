@@ -81,6 +81,10 @@ h1:focus-visible { outline: none; }
 :is(button, input, select):focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
 .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; border: 0; padding: 0; margin: 0; }
 .two > button { flex: 1; }
+.code { font-size: 30px; line-height: 1.1; white-space: nowrap; }
+#friends-list { list-style: none; padding: 0; display: grid; gap: 8px; }
+#friends-list li { display: flex; gap: 10px; }
+#friends-list button:first-child, #friend-play { flex: 3; }
 #join-form input { flex: 1; min-width: 110px; }
 input:not([type]), input[readonly] { min-height: 48px; padding: 6px 12px; border-radius: 10px; border: 1px solid var(--line); background: #0f1b2d; width: 100%; user-select: text; -webkit-user-select: text; }
 fieldset legend { padding: 0; margin-bottom: 5px; }
@@ -111,13 +115,15 @@ fieldset legend { padding: 0; margin-bottom: 5px; }
   h1 { font-size: 22px; }
   #center { font-size: 24px; top: 20%; }
   [data-screen='main'] { grid-template-columns: 1fr 1fr; align-items: center; }
-  [data-screen='main'] :is(h1, .sub, #join-form) { grid-column: 1 / -1; }
+  [data-screen='main'] :is(h1, .sub, #join-form, #friends-row) { grid-column: 1 / -1; }
   [data-screen='main'] h1 { grid-column: 1 / -1; }
   [data-screen='main'] .sub { display: none; }
   [data-screen='main'] #match { grid-row: 3; }
   [data-screen='main'] .check { font-size: 14px; line-height: 1.2; }
   [data-screen='main'] > .check { grid-row: 4; }
-  [data-screen='main'] > .two { grid-column: 2; grid-row: 4; }
+  [data-screen='main'] > .two:last-child { grid-column: 2; grid-row: 4; }
+  [data-screen='main']:has(#friends-row:not([hidden])) #match { grid-row: 4; }
+  [data-screen='main']:has(#friends-row:not([hidden])) > :is(.check, .two:last-child) { grid-row: 5; }
   [data-screen='main'] > .two > button { padding-inline: 8px; }
   #join-form label { flex: none; }
   [data-screen='pause'] { grid-template-columns: 1fr 1fr; }

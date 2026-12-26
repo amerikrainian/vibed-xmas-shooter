@@ -1,4 +1,5 @@
 import { Peer, type DataConnection } from 'peerjs';
+import { randomRoom, validFriendCode, validRoom } from './codes';
 import type { NetConfig } from './config';
 import { Inbox, type Transport, type TransportHandlers } from './transport';
 
@@ -8,18 +9,9 @@ const CONNECT_TIMEOUT = 15_000;
 const STATE_CHANNEL = { negotiated: true, id: 64, ordered: false, maxRetransmits: 0 } as const;
 const MAX_BUFFERED = 32_768;
 
-export type NetErrorCode = 'invalid-room' | 'room-not-found' | 'broker' | 'blocked' | 'unsupported';
+export type NetErrorCode = 'invalid-room' | 'room-not-found' | 'taken' | 'broker' | 'blocked' | 'unsupported';
 export class NetError extends Error {
   constructor(readonly code: NetErrorCode) { super(code); }
-}
-
-export const validRoom = (code: string): boolean => /^[a-z0-9]{8}$/.test(code);
-export function randomCode(length = 8): string {
-  const letters = 'abcdefghjkmnpqrstuvwxyz23456789';
-  // 31 letters: values of 248 and above would favour the first few, so they are redrawn.
-  let out = '';
-  while (out.length < length) for (const b of crypto.getRandomValues(new Uint8Array(length))) if (b < 248 && out.length < length) out += letters[b % 31]!;
-  return out;
 }
 
 export class PeerTransport implements Transport {
@@ -58,23 +50,33 @@ export class PeerTransport implements Transport {
 const options = (c: NetConfig): ConstructorParameters<typeof Peer>[1] => ({ ...c.peerServer, config: { iceServers: c.iceServers }, debug: 0 });
 
 const toNetError = (e: { type: string }): NetError =>
-  new NetError(e.type === 'peer-unavailable' ? 'room-not-found' : e.type === 'browser-incompatible' ? 'unsupported' : e.type === 'webrtc' ? 'blocked' : 'broker');
+  new NetError(e.type === 'peer-unavailable' ? 'room-not-found' : e.type === 'unavailable-id' ? 'taken' : e.type === 'browser-incompatible' ? 'unsupported' : e.type === 'webrtc' ? 'blocked' : 'broker');
 
-function openPeer(id: string | null, c: NetConfig): Promise<Peer> {
+function openPeer(id: string | null, c: NetConfig, token?: string): Promise<Peer> {
   return new Promise((ok, no) => {
-    const p = id === null ? new Peer(options(c)!) : new Peer(id, options(c));
+    const p = id === null ? new Peer(options(c)!) : new Peer(id, { ...options(c), ...(token === undefined ? {} : { token }) });
     const timer = setTimeout(() => { p.destroy(); no(new NetError('broker')); }, CONNECT_TIMEOUT);
     p.once('open', () => { clearTimeout(timer); ok(p); });
-    p.once('error', (e) => { clearTimeout(timer); p.destroy(); no(e.type === 'unavailable-id' ? e : toNetError(e)); });
+    p.once('error', (e) => { clearTimeout(timer); p.destroy(); no(toNetError(e)); });
   });
 }
 
 export interface Room { code: string; close(): void }
 
-/** Opens a room and hands over every connection that is made to it. */
-export async function createRoom(c: NetConfig, onPeer: (t: Transport) => void): Promise<Room> {
-  const code = randomCode();
-  const peer = await openPeer(PREFIX + code, c);
+/** Short codes do collide now and then. */
+async function openAnyRoom(c: NetConfig): Promise<[string, Peer]> {
+  for (let left = 5; ; left--) {
+    const code = randomRoom();
+    try { return [code, await openPeer(PREFIX + code, c)]; } catch (e) { if (left <= 1 || !(e instanceof NetError && e.code === 'taken')) throw e; }
+  }
+}
+
+/**
+ * Opens a room and hands over every connection that is made to it. Fails with 'taken' if somebody else has the room `own`
+ * names; the same `token` gets it back from an earlier connection of ours that the broker has not given up yet.
+ */
+export async function createRoom(c: NetConfig, onPeer: (t: Transport) => void, own?: { code: string; token: string }): Promise<Room> {
+  const [code, peer] = own ? [own.code, await openPeer(PREFIX + own.code, c, own.token)] : await openAnyRoom(c);
   peer.on('connection', (conn) => {
     const t = new PeerTransport(conn);
     const timer = setTimeout(() => { t.close(); }, CONNECT_TIMEOUT);
@@ -94,7 +96,7 @@ export class Dialler {
   constructor(private readonly config: NetConfig, private readonly code: string) {}
 
   async dial(): Promise<Transport> {
-    if (!validRoom(this.code)) throw new NetError('invalid-room');
+    if (!validRoom(this.code) && !validFriendCode(this.code)) throw new NetError('invalid-room');
     if (this.closed) throw new NetError('broker');
     if (!this.peer || this.peer.destroyed || this.peer.disconnected) {
       this.peer?.destroy();

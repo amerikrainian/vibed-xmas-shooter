@@ -7,7 +7,7 @@ import { clonePlayer, neutralInput } from '../sim/player';
 import type { PlayerInput, PlayerState, Rules, SimEvent, Slot, World } from '../sim/types';
 import { clearSlot, createWorld, fillSlot, makeRules, resetMatch, stepWorld, swapTeams } from '../sim/world';
 import { MAX_EVENTS, PROTOCOL, decodeInputs, decodeMessage, encodeMessage, encodeSnapshots, type Message, type WireInput } from './protocol';
-import { RECONNECT_MS, SILENCE_MS, newStatus, cleanName, type EndReason, type Seat, type Session, type SessionStatus, type View } from './session';
+import { RECONNECT_MS, SILENCE_MS, newStatus, cleanName, type EndReason, type Seat, type Session, type Pairing, type SessionStatus, type View } from './session';
 import type { Transport } from './transport';
 
 /** Ticks between snapshots: 30 a second in a duel, 20 with more receivers, which keeps the host's upload near 1 Mbit/s. */
@@ -83,6 +83,7 @@ interface Remote {
   /** Clock time at which an absent player's place is given up; 0 while they are here. */
   deadline: number;
   switched: number;
+  paired: boolean;
 }
 /** What drives a slot. A remote player's slot also has a bot while they are absent, if bots fill slots. */
 interface Driver { name: string; bot: Bot | null; remote: Remote | null }
@@ -98,6 +99,8 @@ export interface HostOptions {
   map?: number;
   name?: string;
   makeToken?: () => string;
+  /** Remembers the opponent of a duel. */
+  pairing?: Pairing;
 }
 
 /**
@@ -212,7 +215,7 @@ export class HostMatch implements Session {
     const slot = this.freeSlot();
     if (slot < 0) return refuse('full');
     const fresh = this.opts.makeToken?.() ?? `loopback${slot}`;
-    this.drivers[slot] = { name, bot: null, remote: { transport: t, token: fresh, queue: new InputQueue(), echo: 0, heard: this.now, away: false, linked: true, deadline: 0, switched: -Infinity } };
+    this.drivers[slot] = { name, bot: null, remote: { transport: t, token: fresh, queue: new InputQueue(), echo: 0, heard: this.now, away: false, linked: true, deadline: 0, switched: -Infinity, paired: false } };
     this.status.link = 'connected';
     t.sendEvent(encodeMessage({ t: 'welcome', token: fresh, slot }));
     const ev: SimEvent[] = [];
@@ -252,6 +255,14 @@ export class HostMatch implements Session {
     else if (m.t === 'back') r.away = false;
     else if (m.t === 'bye') this.lose(slot, 'left');
     else if (m.t === 'team') this.trade(slot, r);
+    else if (m.t === 'pair') {
+      const { pairing } = this.opts;
+      if (!this.duel || !pairing || r.paired) return;
+      r.paired = true;
+      const code = pairing.makeCode();
+      pairing.keep(m.id, code, this.drivers[slot]!.name);
+      r.transport.sendEvent(encodeMessage({ t: 'pair', id: pairing.id, code }));
+    }
     else if (m.t === 'rematch' && this.world.phase === 'over') {
       this.status.rematch.others = true;
       for (const o of this.remotes) if (o !== r && o.linked) o.transport.sendEvent(encodeMessage({ t: 'rematch' }));

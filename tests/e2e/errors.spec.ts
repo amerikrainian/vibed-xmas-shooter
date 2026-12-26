@@ -7,11 +7,10 @@ test('explains invalid and missing rooms', async ({ page }) => {
   await expect(page.locator(title)).toHaveText('That is not a valid room');
   await page.click('[data-screen=message] [data-go=main]');
   await page.fill('#join-code', 'xy');
-  await page.click('#join-form button');
+  await page.click('#join-form [type=submit]');
   await expect(page.locator(title)).toHaveText('That is not a valid room');
   await page.click('[data-screen=message] [data-go=main]');
-  await page.fill('#join-code', 'zzzzzzzz');
-  await page.click('#join-form button');
+  await page.fill('#join-code', '000000');
   await expect(page.locator(title)).toHaveText('Room not found', { timeout: 15_000 });
 });
 

@@ -2,7 +2,7 @@ import { cleanName } from '../net/session';
 import { RANGES, saveSettings, type Quality, type Settings } from '../settings';
 
 export const $ = <T extends HTMLElement = HTMLElement>(id: string): T => document.getElementById(id) as T;
-export type Screen = 'loading' | 'main' | 'invite' | 'busy' | 'lobby' | 'pause' | 'over' | 'message' | 'settings' | 'help' | 'install';
+export type Screen = 'loading' | 'main' | 'invite' | 'busy' | 'lobby' | 'pause' | 'over' | 'message' | 'settings' | 'help' | 'install' | 'friends';
 
 /** Menus are plain HTML with real headings, labels and focus handling, so they work with a keyboard and screen readers. */
 export class Ui {

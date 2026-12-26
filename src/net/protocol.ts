@@ -1,6 +1,7 @@
 import { MAX_HP, MAX_PLAYERS, type WeaponId } from '../sim/constants';
 import { MAX_MAP } from '../sim/mapgen';
 import { newPlayer } from '../sim/player';
+import { validFriendCode } from './codes';
 import { MAX_NAME, cleanName, type Seat } from './session';
 import type { Phase, PlayerInput, PlayerState, Projectile, Rules, SimEvent, Slot, Team, Vec3, World } from '../sim/types';
 
@@ -37,6 +38,8 @@ export type Message =
   | { t: 'roster'; seats: Seat[] }
   | { t: 'reject'; reason: RejectReason }
   | { t: 'events'; ev: SimEvent[] }
+  /** Sent by the guest of a duel without a code, and answered by the host with one. */
+  | { t: 'pair'; id: string; code: string }
   | { t: 'team' } | { t: 'rematch' } | { t: 'away' } | { t: 'back' } | { t: 'bye' };
 
 const PHASES: readonly Phase[] = ['waiting', 'countdown', 'playing', 'over'];
@@ -183,6 +186,8 @@ const name = (v: unknown): string => (typeof v === 'string' && v.length <= MAX_N
 const readSeat = (v: unknown): Seat => { const a = arr(v, 2, 2); return { kind: KINDS[int(a[0], 0, KINDS.length - 1)]!, name: name(a[1]) }; };
 const token = (v: unknown): string => (typeof v === 'string' && /^[a-z0-9]{0,32}$/.test(v) ? v : bad());
 
+const friendCode = (v: unknown): string => (typeof v === 'string' && validFriendCode(v) ? v : bad());
+
 export const decodeMessage = (data: unknown): Message | null => parse(data, MAX_EVENT_CHARS, (v): Message => {
   if (typeof v !== 'object' || v === null) return bad();
   const m = v as Record<string, unknown>;
@@ -192,6 +197,7 @@ export const decodeMessage = (data: unknown): Message | null => parse(data, MAX_
     case 'roster': return { t: 'roster', seats: arr(m['seats'], 1, MAX_PLAYERS).map(readSeat) };
     case 'reject': return { t: 'reject', reason: m['reason'] === 'full' || m['reason'] === 'version' ? m['reason'] : bad() };
     case 'events': return { t: 'events', ev: arr(m['ev'], 0, MAX_EVENTS).map(readEvent) };
+    case 'pair': return { t: 'pair', id: friendCode(m['id']), code: m['code'] === '' ? '' : friendCode(m['code']) };
     case 'team': case 'rematch': case 'away': case 'back': case 'bye': return { t: m['t'] };
     default: return bad();
   }

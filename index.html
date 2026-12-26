@@ -48,6 +48,7 @@
   <section data-screen="main" hidden>
     <h1 tabindex="-1">Snowdown Arena</h1>
     <p class="sub">One to eight players, alone or in teams.</p>
+    <div class="row two" id="friends-row" hidden><button type="button" class="primary" id="friend-play"></button><button type="button" id="open-friends">Friends</button></div>
     <fieldset class="row" id="difficulty"><legend>Bot difficulty</legend>
       <label><input type="radio" name="difficulty" value="easy"><span>Easy</span></label>
       <label><input type="radio" name="difficulty" value="medium"><span>Medium</span></label>
@@ -60,8 +61,14 @@
     <button type="button" class="primary" id="play-bot">Play against a bot</button>
     <button type="button" id="host">Create online room</button>
     <label class="check"><input type="checkbox" id="fill-bot"><span>Fill empty places with bots until players join</span></label>
-    <form id="join-form" class="row"><label for="join-code">Room code or link</label><input id="join-code" autocomplete="off" autocapitalize="none" spellcheck="false"><button type="submit">Join</button></form>
+    <form id="join-form" class="row"><label for="join-code">Room code or link</label><input id="join-code" inputmode="numeric" placeholder="6 digits" aria-describedby="join-hint" autocomplete="off" autocapitalize="none" spellcheck="false"><button type="submit">Join</button><button type="button" id="paste-join">Paste and join</button><span id="join-hint" hidden>Joins by itself after the sixth digit.</span></form>
     <div class="row two"><button type="button" id="open-settings">Settings</button><button type="button" id="open-help">Controls</button><button type="button" id="open-install" hidden>Full screen</button></div>
+  </section>
+  <section data-screen="friends" hidden>
+    <h1 tabindex="-1">Friends</h1>
+    <p>People you have played a two-player online match with. When you both choose each other, in any order, the match starts.</p>
+    <ul id="friends-list"></ul>
+    <button type="button" data-go="main">Main menu</button>
   </section>
   <section data-screen="invite" hidden>
     <h1 tabindex="-1">You have been invited</h1>
@@ -74,7 +81,7 @@
   <section data-screen="lobby" hidden>
     <h1 tabindex="-1" id="lobby-title">Waiting for an opponent</h1>
     <p id="lobby-text"></p>
-    <div id="lobby-invite"><label for="room-link">Room link</label>
+    <div id="lobby-invite"><p>Room code <strong class="code" id="lobby-code"></strong></p><label for="room-link">Room link</label>
       <input id="room-link" readonly>
       <div class="row two"><button type="button" class="primary" id="copy-link">Copy link</button><button type="button" id="share-link">Share</button></div></div>
     <div id="lobby-players"><h2>Players</h2><ul id="lobby-list"></ul></div>
