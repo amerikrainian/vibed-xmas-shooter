@@ -69,7 +69,7 @@ section { width: min(500px, 100%); display: grid; gap: 11px; padding: 20px 22px;
 h1 { margin: 0; font-size: 27px; line-height: 1.15; outline: none; }
 h2 { margin: 4px 0 0; font-size: 18px; }
 p { margin: 0; }
-ul { margin: 0; padding-left: 20px; }
+ul, ol { margin: 0; padding-left: 20px; }
 .sub { opacity: 0.85; }
 button, input, select { font: inherit; color: inherit; }
 section button, .card button { min-height: 48px; padding: 8px 18px; border-radius: 10px; border: 1px solid var(--line); background: #263b5c; cursor: pointer; }
@@ -118,6 +118,7 @@ fieldset legend { padding: 0; margin-bottom: 5px; }
   [data-screen='main'] .check { font-size: 14px; line-height: 1.2; }
   [data-screen='main'] > .check { grid-row: 4; }
   [data-screen='main'] > .two { grid-column: 2; grid-row: 4; }
+  [data-screen='main'] > .two > button { padding-inline: 8px; }
   #join-form label { flex: none; }
   [data-screen='pause'] { grid-template-columns: 1fr 1fr; }
   [data-screen='pause'] :is(h1, p, table) { grid-column: 1 / -1; }

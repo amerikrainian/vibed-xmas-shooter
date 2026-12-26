@@ -30,6 +30,9 @@ let overShown = false;
 let roster: readonly Seat[] = [];
 let lobbyShown = '';
 
+/** An iPhone browser tab, where only a Home Screen icon gets rid of the toolbars: Safari has no fullscreen for pages. */
+const needsInstall = /iPhone|iPod/.test(navigator.userAgent) && !(navigator as { standalone?: boolean }).standalone && !matchMedia('(display-mode: standalone)').matches;
+
 const NET_TEXT: Record<NetErrorCode, [string, string]> = {
   'invalid-room': ['That is not a valid room', 'Room codes have 8 letters and numbers. Check the link or code and try again.'],
   'room-not-found': ['Room not found', 'The host may have closed it, or the link may be old. Ask for a new link.'],
@@ -316,6 +319,8 @@ function run(renderer: Renderer): void {
   $('pause-settings').addEventListener('click', () => { ui.open('settings'); });
   $('open-help').addEventListener('click', () => { ui.open('help'); });
   $('pause-help').addEventListener('click', () => { ui.open('help'); });
+  $('open-install').hidden = $('invite-install').hidden = !needsInstall;
+  $('open-install').addEventListener('click', () => { ui.open('install'); });
   ui.onNavigate = (s): void => { if (s === 'main') toMenu(); else ui.show(s); };
   $('screens').addEventListener('click', (e) => { if ((e.target as Element).closest('button')) audio.play('click', 0.4); });
   addEventListener('keydown', (e) => { if (e.key === 'Escape' && ui.current === 'pause' && !e.repeat && !e.defaultPrevented && performance.now() - menuAt > 300) { e.preventDefault(); play(); } });

@@ -6,6 +6,9 @@
 <meta name="theme-color" content="#16243a">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Snowdown">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icons/icon-180.png">
 <meta name="description" content="A first-person arena shooter for one to eight players, on desktop and phones.">
 <title>Snowdown Arena</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2316243a'/%3E%3Cpath d='M16 5v22M5 16h22M8 8l16 16M24 8 8 24' stroke='%23fff' stroke-width='2.5'/%3E%3C/svg%3E">
@@ -58,11 +61,12 @@
     <button type="button" id="host">Create online room</button>
     <label class="check"><input type="checkbox" id="fill-bot"><span>Fill empty places with bots until players join</span></label>
     <form id="join-form" class="row"><label for="join-code">Room code or link</label><input id="join-code" autocomplete="off" autocapitalize="none" spellcheck="false"><button type="submit">Join</button></form>
-    <div class="row two"><button type="button" id="open-settings">Settings</button><button type="button" id="open-help">Controls</button></div>
+    <div class="row two"><button type="button" id="open-settings">Settings</button><button type="button" id="open-help">Controls</button><button type="button" id="open-install" hidden>Full screen</button></div>
   </section>
   <section data-screen="invite" hidden>
     <h1 tabindex="-1">You have been invited</h1>
     <p>Room <strong id="invite-code"></strong></p>
+    <p id="invite-install" hidden>If you have the game on your Home Screen, open it there and enter this code to play without the browser's toolbars.</p>
     <button type="button" class="primary" id="invite-join">Join match</button>
     <button type="button" data-go="main">Main menu</button>
   </section>
@@ -114,6 +118,14 @@
     </div>
     <label class="check"><input type="checkbox" id="s-autoQuality"><span>Lower quality automatically when the game runs slowly</span></label>
     <label class="check"><input type="checkbox" id="s-invertY"><span>Invert vertical look</span></label>
+    <button type="button" class="primary" data-back>Done</button>
+  </section>
+  <section data-screen="install" hidden>
+    <h1 tabindex="-1">Play in full screen</h1>
+    <p>On an iPhone, the browser's toolbars only go away when the game is opened from the Home Screen.</p>
+    <ol><li>Open the browser's Share menu. In some versions of Safari it is inside the More menu.</li><li>Choose "Add to Home Screen".</li><li>If there is a switch called "Open as Web App", leave it on.</li><li>Choose Add, then open Snowdown from your Home Screen.</li></ol>
+    <p>Settings and friends are kept separately there. Invitation links still open in the browser, so enter the room code in the game instead.</p>
+    <p>If part of the screen stays blank, turn the phone upright and sideways again.</p>
     <button type="button" class="primary" data-back>Done</button>
   </section>
   <section data-screen="help" hidden>
