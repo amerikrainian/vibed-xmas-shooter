@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#16243a">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="description" content="A 1v1 first-person arena shooter for desktop and phones.">
+<meta name="description" content="A first-person arena shooter for one to eight players, on desktop and phones.">
 <title>Snowdown Arena</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2316243a'/%3E%3Cpath d='M16 5v22M5 16h22M8 8l16 16M24 8 8 24' stroke='%23fff' stroke-width='2.5'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="/src/style.css">
@@ -26,7 +26,7 @@
     <div id="hurt"></div>
     <div id="hurt-from"></div>
     <div id="crosshair"><i></i><i></i><i></i><i></i><b id="hitmark"></b></div>
-    <div id="score"><span class="who">You</span> <strong id="score-self">0</strong><span class="to">first to 10</span><strong id="score-foe">0</strong> <span class="who" id="foe-name">Bot</span></div>
+    <div id="score"><span class="who" id="self-name">You</span> <strong id="score-self">0</strong><span class="to" id="score-limit">first to 10</span><strong id="score-foe">0</strong> <span class="who" id="foe-name">Bot</span></div>
     <div id="feed"></div>
     <div id="ping"></div>
     <div id="center"></div>
@@ -44,15 +44,19 @@
   <section data-screen="loading"><h1 tabindex="-1">Snowdown Arena</h1><p id="load-text">Loading…</p></section>
   <section data-screen="main" hidden>
     <h1 tabindex="-1">Snowdown Arena</h1>
-    <p class="sub">One against one. First to 10 kills.</p>
+    <p class="sub">One to eight players, alone or in teams.</p>
     <fieldset class="row" id="difficulty"><legend>Bot difficulty</legend>
       <label><input type="radio" name="difficulty" value="easy"><span>Easy</span></label>
       <label><input type="radio" name="difficulty" value="medium"><span>Medium</span></label>
       <label><input type="radio" name="difficulty" value="hard"><span>Hard</span></label>
     </fieldset>
+    <div class="row" id="match">
+      <label for="players">Players</label><select id="players"><option value="1">1 (practice)</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option><option value="6">6</option><option value="7">7</option><option value="8">8</option></select>
+      <label for="teams">Teams</label><select id="teams"><option value="none">None</option><option value="two">Two</option></select>
+    </div>
     <button type="button" class="primary" id="play-bot">Play against a bot</button>
     <button type="button" id="host">Create online room</button>
-    <label class="check"><input type="checkbox" id="fill-bot"><span>Fill the empty slot with a bot until someone joins</span></label>
+    <label class="check"><input type="checkbox" id="fill-bot"><span>Fill empty places with bots until players join</span></label>
     <form id="join-form" class="row"><label for="join-code">Room code or link</label><input id="join-code" autocomplete="off" autocapitalize="none" spellcheck="false"><button type="submit">Join</button></form>
     <div class="row two"><button type="button" id="open-settings">Settings</button><button type="button" id="open-help">Controls</button></div>
   </section>
@@ -64,26 +68,32 @@
   </section>
   <section data-screen="busy" hidden><h1 tabindex="-1" id="busy-text">Connecting…</h1><button type="button" id="busy-cancel">Cancel</button></section>
   <section data-screen="lobby" hidden>
-    <h1 tabindex="-1">Waiting for an opponent</h1>
-    <p>Send this link. The match starts when it is opened.</p>
-    <label for="room-link">Room link</label>
-    <input id="room-link" readonly>
-    <div class="row two"><button type="button" class="primary" id="copy-link">Copy link</button><button type="button" id="share-link">Share</button></div>
+    <h1 tabindex="-1" id="lobby-title">Waiting for an opponent</h1>
+    <p id="lobby-text"></p>
+    <div id="lobby-invite"><label for="room-link">Room link</label>
+      <input id="room-link" readonly>
+      <div class="row two"><button type="button" class="primary" id="copy-link">Copy link</button><button type="button" id="share-link">Share</button></div></div>
+    <div id="lobby-players"><h2>Players</h2><ul id="lobby-list"></ul></div>
+    <button type="button" class="primary" id="lobby-start">Start match</button>
+    <button type="button" id="lobby-team">Switch team</button>
     <button type="button" id="lobby-cancel">Close room</button>
   </section>
   <section data-screen="pause" hidden>
     <h1 tabindex="-1" id="pause-title">Paused</h1>
     <p id="pause-note"></p>
     <button type="button" class="primary" id="resume">Resume</button>
+    <button type="button" id="pause-team">Switch team</button>
     <button type="button" id="pause-copy">Copy room link</button>
     <button type="button" id="pause-settings">Settings</button>
     <button type="button" id="pause-help">Controls</button>
     <button type="button" id="leave">Leave match</button>
+    <table class="scores" id="pause-scores"><caption>Scores</caption><thead></thead><tbody></tbody></table>
   </section>
   <section data-screen="over" hidden>
     <h1 tabindex="-1" id="over-title">Victory</h1>
     <p id="over-score"></p>
     <p id="over-note"></p>
+    <table class="scores" id="over-scores"><caption>Scores</caption><thead></thead><tbody></tbody></table>
     <button type="button" class="primary" id="rematch">Rematch</button>
     <button type="button" id="over-leave">Main menu</button>
   </section>
@@ -94,6 +104,7 @@
   <section data-screen="settings" hidden>
     <h1 tabindex="-1">Settings</h1>
     <div class="grid">
+      <label for="s-name">Your name</label><input id="s-name" maxlength="16" autocomplete="nickname" spellcheck="false"><output></output>
       <label for="s-mouse">Mouse sensitivity</label><input type="range" id="s-mouse"><output for="s-mouse"></output>
       <label for="s-touch">Touch sensitivity</label><input type="range" id="s-touch"><output for="s-touch"></output>
       <label for="s-aimAssist">Touch aim assist</label><input type="range" id="s-aimAssist"><output for="s-aimAssist"></output>
@@ -113,6 +124,8 @@
     <ul><li>Move: drag anywhere on the left</li><li>Look: drag on the right</li><li>Fire: hold the fire button, and drag from it to aim</li><li>Jump, reload, switch weapon and menu have their own buttons</li></ul>
     <h2>Weapons</h2>
     <ul><li>Rifle: accurate at any range</li><li>Shotgun: devastating up close</li><li>Launcher: slow shots that explode, and that can hurt you too</li></ul>
+    <h2>Teams</h2>
+    <ul><li>Teammates have a name above them and a blue ring; enemies have a red ring</li><li>You cannot hurt teammates</li><li>Switch sides from the menu</li></ul>
     <button type="button" class="primary" data-back>Done</button>
   </section>
 </main>

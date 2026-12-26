@@ -1,9 +1,13 @@
-import { AnimationClip, AnimationMixer, BoxGeometry, CapsuleGeometry, Group, LoopOnce, Mesh, MeshLambertMaterial, type AnimationAction, type Object3D } from 'three';
+import {
+  AnimationClip, AnimationMixer, BoxGeometry, CanvasTexture, CapsuleGeometry, Group, LoopOnce, Mesh, MeshBasicMaterial, MeshLambertMaterial, RingGeometry, Sprite, SpriteMaterial, type AnimationAction, type Object3D,
+} from 'three';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
 import type { PlayerState } from '../sim/types';
-import type { Assets, ModelName } from './assets';
+import { PACKS, type Assets, type ModelName } from './assets';
 
 export const GUNS: readonly [ModelName, ModelName, ModelName] = ['blaster-d', 'blaster-n', 'blaster-q'];
+/** The character for each slot. `LOOK_NAMES` in session.ts names them. */
+export const LOOKS = PACKS['mini-characters'];
 const SCALE = 2.35;
 const ARMS = /^(arm-left|arm-right)\./;
 
@@ -13,7 +17,34 @@ export function gunModel(assets: Assets, w: number): Object3D {
   return m ? m.scene.clone(true) : new Mesh(new BoxGeometry(0.12, 0.2, 0.8), new MeshLambertMaterial({ color: 0x444a5a }));
 }
 
-/** The opponent: legs and body follow movement, arms keep hold of the gun. */
+/** A name with an arrow under it, drawn once into a texture. */
+function nameTag(text: string): Sprite {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 64;
+  const g = c.getContext('2d')!;
+  g.font = '600 30px system-ui, sans-serif';
+  g.textAlign = 'center';
+  g.lineWidth = 6;
+  g.strokeStyle = '#10203a';
+  g.fillStyle = '#8fd0ff';
+  g.strokeText(text, 128, 32, 246);
+  g.fillText(text, 128, 32, 246);
+  g.beginPath();
+  g.moveTo(116, 44);
+  g.lineTo(140, 44);
+  g.lineTo(128, 60);
+  g.closePath();
+  g.stroke();
+  g.fill();
+  const s = new Sprite(new SpriteMaterial({ map: new CanvasTexture(c), depthTest: false, transparent: true, fog: false }));
+  s.scale.set(2, 0.5, 1);
+  s.position.y = 2.55;
+  return s;
+}
+const RING = new RingGeometry(0.5, 0.62, 24).rotateX(-Math.PI / 2);
+
+/** Another player: legs and body follow movement, arms keep hold of the gun. */
 export class Character {
   readonly root = new Group();
   private readonly mixer: AnimationMixer | null = null;
@@ -24,8 +55,9 @@ export class Character {
   private current = '';
   private armTimer = 0;
   private deadFor = 0;
-  /** Distance walked since the last footstep. */
-  stride = 0;
+  private tag: Sprite | null = null;
+  private tagText = '';
+  private readonly ring = new Mesh(RING, new MeshBasicMaterial({ transparent: true, opacity: 0.8, depthWrite: false }));
 
   constructor(assets: Assets, name: ModelName) {
     const m = assets.get(name);
@@ -58,7 +90,21 @@ export class Character {
       this.guns.push(g);
       this.hand.add(g);
     }
-    this.root.add(this.hand);
+    this.ring.position.y = 0.04;
+    this.ring.visible = false;
+    this.root.add(this.hand, this.ring);
+  }
+
+  /** In team matches, teammates carry their name and a blue ring, and enemies a red ring. */
+  mark(side: 'ally' | 'enemy' | null, name: string): void {
+    this.ring.visible = side !== null;
+    this.ring.material.color.set(side === 'ally' ? 0x3f9dff : 0xff3b3b);
+    const text = side === 'ally' ? name : '';
+    if (text === this.tagText) return;
+    this.tagText = text;
+    if (this.tag) { this.root.remove(this.tag); this.tag.material.map?.dispose(); this.tag.material.dispose(); }
+    this.tag = text ? nameTag(text) : null;
+    if (this.tag) this.root.add(this.tag);
   }
 
   shoot(): void {
@@ -77,7 +123,8 @@ export class Character {
     this.current = n;
   }
 
-  update(p: PlayerState, dt: number): void {
+  /** `seen` is whether any of it could be on screen. Out of sight, the skeleton is not worth moving. */
+  update(p: PlayerState, dt: number, seen = true): void {
     this.root.position.set(p.x, p.y, p.z);
     this.root.rotation.y = p.yaw;
     const speed = Math.hypot(p.vx, p.vz);
@@ -98,6 +145,8 @@ export class Character {
     this.root.visible = p.alive || this.deadFor < 1.8;
     // Newly spawned players blink until they can be hurt.
     if (p.alive && p.protect > 0) this.root.visible = Math.floor(p.protect / 5) % 2 === 0;
-    this.mixer?.update(dt);
+    if (this.tag) this.tag.visible = p.alive;
+    if (!seen) this.root.visible = false;
+    if (this.root.visible) this.mixer?.update(dt);
   }
 }

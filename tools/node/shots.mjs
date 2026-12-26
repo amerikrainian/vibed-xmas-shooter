@@ -48,6 +48,19 @@ await Promise.all(Object.entries(sizes).filter(([n]) => n.includes(filter)).map(
   await page.waitForTimeout(400);
   await shot('menu');
   for (const s of ['settings', 'help']) { await press(`#open-${s}`); await shot(s); await press(`[data-screen=${s}] [data-back]`); }
+  await page.selectOption('#players', '8'); await page.selectOption('#teams', 'two'); await shot('menu8');
+  if (name !== 'portrait') {
+    await press('#play-bot');
+    await page.waitForFunction(() => window.__arena.state().view?.phase === 'playing');
+    // A line-up of everyone else, seen from a few metres away.
+    await page.evaluate(() => { const g = window.__arena.game; g.speed = 0.1; g.session.world.players.forEach((p, i) => Object.assign(p, i === 0 ? { x: -4, y: 0, z: -6.5 } : { x: -8.2 + i * 1.05, y: 0, z: -11.5, yaw: Math.PI, alive: true, protect: 0, vx: 0, vz: 0 })); g.input.yaw = 0; g.input.pitch = -0.05; });
+    await page.waitForTimeout(400); await shot('eight');
+    if (opts.hasTouch) await press('[data-act=menu]'); else await page.keyboard.press('Escape');
+    await page.waitForSelector('[data-screen=pause]:not([hidden])'); await shot('pause8');
+    console.log(name, 'eight', JSON.stringify(await page.evaluate(() => { const s = window.__arena.state(); return { calls: s.calls, triangles: s.triangles }; })));
+    await press('#leave');
+  }
+  await page.selectOption('#players', '2');
   await press('#play-bot');
   await page.waitForTimeout(1200);
   if (name === 'portrait') await page.screenshot({ path: 'screenshots/portrait-rotate.png' });
@@ -68,7 +81,7 @@ await Promise.all(Object.entries(sizes).filter(([n]) => n.includes(filter)).map(
     await page.waitForSelector('[data-screen=pause]:not([hidden])');
     await shot('pause');
     await press('#resume');
-    await page.evaluate(() => { const w = window.__arena.game.session.world; w.players[0].kills = 9; w.players[1].kills = 7; window.__arena.game.speed = 1; Object.assign(w.players[1], { alive: false, respawn: 9999 }); w.phase = 'over'; w.winner = 0; });
+    await page.evaluate(() => { const w = window.__arena.game.session.world; w.scores[0] = 9; w.scores[1] = 7; window.__arena.game.speed = 1; Object.assign(w.players[1], { alive: false, respawn: 9999 }); w.phase = 'over'; w.winner = 0; });
     await page.waitForSelector('[data-screen=over]:not([hidden])');
     await shot('over');
     console.log(name, JSON.stringify(await page.evaluate(() => { const s = window.__arena.state(); return { calls: s.calls, triangles: s.triangles, missing: s.missing, audio: s.audio, device: s.device, quality: s.quality }; })));

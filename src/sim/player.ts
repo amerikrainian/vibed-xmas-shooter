@@ -25,7 +25,7 @@ export const sanitizeInput = (i: PlayerInput): PlayerInput => ({
 });
 
 export const newPlayer = (): PlayerState => ({
-  x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, yaw: 0, pitch: 0, grounded: true, alive: false, hp: 0, weapon: 0,
+  present: true, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, yaw: 0, pitch: 0, grounded: true, alive: false, hp: 0, weapon: 0,
   mag: [0, 0, 0], reserve: [0, 0, 0], cooldown: 0, reload: 0, respawn: 0, protect: 0, kills: 0, deaths: 0,
 });
 

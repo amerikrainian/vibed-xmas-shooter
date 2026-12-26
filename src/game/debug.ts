@@ -20,16 +20,16 @@ export function install({ game, renderer, assets, audio, settings, ui, online }:
   let asked = 0;
   const api = {
     state: () => ({
-      screen: ui.current, view: game.view, status: game.session?.status ?? null, look: { yaw: game.input.yaw, pitch: game.input.pitch }, weapon: game.input.weapon,
+      screen: ui.current, view: game.view, status: game.session?.status ?? null, roster: game.session?.roster ?? [], look: { yaw: game.input.yaw, pitch: game.input.pitch }, weapon: game.input.weapon,
       device: game.input.device, quality: renderer.quality, missing: assets.missing, audio: audio.running, calls: renderer.gl.info.render.calls, triangles: renderer.gl.info.render.triangles,
     }),
     /** What a bot would do in the local player's place, given what is on screen. */
     advise(level: Difficulty = 'hard'): PlayerInput | null {
       const v = game.view;
       if (!v) return null;
-      if (coach?.difficulty !== level) coach = new Bot(v.slot, level, 5);
+      if (coach?.difficulty !== level || coach.slot !== v.slot) coach = new Bot(v.slot, level, 5);
       const me = { ...v.self, yaw: game.input.yaw, pitch: game.input.pitch };
-      Object.assign(shown, { phase: v.phase, players: v.slot === 0 ? [me, v.foe] : [v.foe, me], pickups: [...v.pickups] });
+      Object.assign(shown, { phase: v.phase, players: v.players.map((p, i) => (i === v.slot ? me : p)), team: [...v.team], pickups: [...v.pickups] });
       // One thought per sim tick since the last question, so advice is as good at 15 fps as at 60.
       const now = performance.now();
       const steps = Math.min(12, Math.max(1, Math.round(((now - asked) / 1000) * 60 * game.speed)));

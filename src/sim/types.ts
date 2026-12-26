@@ -16,6 +16,8 @@ export interface PlayerInput {
 }
 
 export interface PlayerState {
+  /** False for an empty slot, which takes no part in anything. */
+  present: boolean;
   x: number; y: number; z: number;
   vx: number; vy: number; vz: number;
   yaw: number; pitch: number;
@@ -41,8 +43,20 @@ export interface Projectile {
   ttl: number;
 }
 
-export type Slot = 0 | 1;
-export type Phase = 'countdown' | 'playing' | 'over';
+/** Index into `World.players`, below `rules.size`. */
+export type Slot = number;
+/** Index into `World.scores`. When everyone plays for themselves, each slot is its own team. */
+export type Team = number;
+/** waiting: an online room whose match has not been started. */
+export type Phase = 'waiting' | 'countdown' | 'playing' | 'over';
+export interface Rules {
+  /** 1 to MAX_PLAYERS. */
+  size: number;
+  /** Two teams instead of everyone for themselves. */
+  teams: boolean;
+  /** Points that win the match. */
+  limit: number;
+}
 export type Vec3 = [number, number, number];
 
 export type SimEvent =
@@ -53,19 +67,24 @@ export type SimEvent =
   | { k: 'spawn'; p: Slot; yaw: number }
   | { k: 'pickup'; p: Slot; i: number }
   | { k: 'boom'; at: Vec3; id: number }
-  | { k: 'end'; winner: Slot };
+  | { k: 'end'; winner: Team };
 
 export interface World {
   tick: number;
   rng: number;
   phase: Phase;
   phaseTicks: number;
-  winner: Slot | -1;
-  players: [PlayerState, PlayerState];
+  winner: Team | -1;
+  readonly rules: Rules;
+  players: PlayerState[];
+  /** Team of each slot. */
+  team: Team[];
+  /** Points of each team. */
+  scores: number[];
   projectiles: Projectile[];
   /** Ticks until each arena pickup is available again; 0 means available. */
   pickups: number[];
   nextId: number;
   /** Positions of recent ticks, indexed by tick % HISTORY, for lag compensation. */
-  history: { tick: number; pos: [Vec3, Vec3] }[];
+  history: { tick: number; pos: Vec3[] }[];
 }

@@ -92,3 +92,33 @@ test('settings are kept, and work from the keyboard', async ({ page }) => {
   await expect(page.locator('#s-fov')).toHaveValue('81');
   await expect(page.locator('#s-quality')).toHaveValue('high');
 });
+
+test('eight players in teams all look different, and the match finishes', async ({ page }) => {
+  const bad = await open(page);
+  await page.selectOption('#players', '8');
+  await page.selectOption('#teams', 'two');
+  await page.click('#play-bot');
+  await playing(page);
+  const looks = await page.evaluate(() => {
+    const bodies = (window.__arena.renderer as unknown as { bodies: { root: { traverse(f: (o: { geometry?: { uuid: string }; isSkinnedMesh?: boolean; name: string }) => void): void } }[] }).bodies;
+    return bodies.map((b) => { const ids: string[] = []; b?.root.traverse((o) => { if (o.name === 'head-mesh') ids.push(o.geometry!.uuid); }); return ids.join(); }).filter(Boolean);
+  });
+  expect(looks.length).toBe(7);
+  expect(new Set(looks).size).toBe(7);
+  await drive(page, 'desktop');
+  await finishMatch(page, 3);
+  await expect(page.locator('#over-scores tbody tr')).toHaveCount(8);
+  await expect(page.locator('#over-scores thead th')).toHaveText(['Player', 'Team', 'Kills', 'Deaths']);
+  await page.click('#over-leave');
+  await page.waitForTimeout(300); // the menu's own view of the arena must draw without errors
+  expect(bad).toEqual([]);
+});
+
+test('practising alone has no opponents', async ({ page }) => {
+  await open(page);
+  await page.selectOption('#players', '1');
+  await expect(page.locator('#play-bot')).toHaveText('Practise alone');
+  await page.click('#play-bot');
+  await playing(page);
+  expect((await state(page)).view!.players.length).toBe(1);
+});

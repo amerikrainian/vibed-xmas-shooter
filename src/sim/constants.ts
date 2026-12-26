@@ -20,6 +20,8 @@ export const STEP_HEIGHT = 0.45;
 export const MAX_PITCH = 1.54;
 
 export const MAX_HP = 100;
+export const MAX_PLAYERS = 8;
+/** Points to win a duel. Larger matches need more: see `makeRules`. */
 export const SCORE_LIMIT = 10;
 export const RESPAWN_TICKS = secs(2);
 export const PROTECT_TICKS = secs(1);

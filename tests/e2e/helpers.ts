@@ -1,10 +1,10 @@
 import { expect, type Page } from '@playwright/test';
 import type { PlayerInput } from '../../src/sim/types';
-import type { SessionStatus, View } from '../../src/net/session';
+import type { Seat, SessionStatus, View } from '../../src/net/session';
 import { PEER_PORT } from './peer-server';
 
 export interface State {
-  screen: string | null; view: View | null; status: SessionStatus | null; look: { yaw: number; pitch: number }; weapon: number;
+  screen: string | null; view: View | null; status: SessionStatus | null; roster: readonly Seat[]; look: { yaw: number; pitch: number }; weapon: number;
   device: string; quality: string; missing: string[]; audio: boolean; calls: number; triangles: number;
 }
 export interface Arena {
@@ -95,7 +95,7 @@ export async function finishMatch(page: Page, speed: number): Promise<State> {
   await page.waitForFunction(() => window.__arena.state().view?.phase === 'over', null, { timeout: 75_000 });
   await shown(page, 'over');
   const s = await state(page);
-  expect(Math.max(s.view!.self.kills, s.view!.foe.kills)).toBe(10);
+  expect(Math.max(...s.view!.scores)).toBe(s.view!.rules.limit);
   // Our own input must have achieved something.
   expect(s.view!.self.kills).toBeGreaterThan(0);
   return s;

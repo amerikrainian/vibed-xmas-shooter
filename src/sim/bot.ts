@@ -2,9 +2,9 @@ import { LAUNCHER, MAX_HP, PROJECTILE_SPEED, WEAPONS, secs, type WeaponId } from
 import { ARENA, canSee, type Arena } from './arena';
 import { anglesTo, clamp, rand, wrapAngle } from './math';
 import { arenaNav, walk, type Nav } from './nav';
-import { neutralInput } from './player';
-import type { PlayerInput, Slot, Vec3, World } from './types';
-import { eyeOf, other } from './world';
+import { neutralInput, newPlayer } from './player';
+import type { PlayerInput, PlayerState, Slot, Vec3, World } from './types';
+import { eyeOf, hostile } from './world';
 
 export type Difficulty = 'easy' | 'medium' | 'hard';
 interface Skill { react: number; error: number; turn: number; trigger: number; burst: number; rest: number; strafe: number; launcher: boolean }
@@ -14,7 +14,9 @@ const SKILL: Record<Difficulty, Skill> = {
   hard: { react: secs(0.18), error: 0.02, turn: 0.17, trigger: 0.05, burst: 90, rest: 8, strafe: 1, launcher: true },
 };
 
-/** Reads the world like a player would and answers with a PlayerInput. Never writes to the world. */
+const NOBODY: Readonly<PlayerState> = { ...newPlayer(), present: false, x: 1000 };
+
+/** Reads the world like a player would, hunts one enemy at a time, and answers with a PlayerInput. Never writes to the world. */
 export class Bot {
   private readonly rnd: { rng: number };
   private readonly nav: Nav;
@@ -31,15 +33,17 @@ export class Bot {
   private anchor = { x: 0, z: 0, ticks: 0 };
   private unstick = 0;
   private roam = -1;
+  /** The enemy being hunted, or -1. */
+  private target: Slot = -1;
+  private rescan = 0;
 
-  constructor(private readonly slot: Slot, readonly difficulty: Difficulty, seed: number, private readonly arena: Arena = ARENA) {
+  constructor(readonly slot: Slot, readonly difficulty: Difficulty, seed: number, private readonly arena: Arena = ARENA) {
     this.rnd = { rng: seed | 0 };
     this.nav = arenaNav();
   }
 
   think(w: World): PlayerInput {
-    const me = w.players[this.slot];
-    const foe = w.players[other(this.slot)];
+    const me = w.players[this.slot]!;
     const skill = SKILL[this.difficulty];
     const input = neutralInput(me.yaw, me.pitch, this.weapon);
     if (!me.alive || w.phase !== 'playing') {
@@ -51,7 +55,9 @@ export class Bot {
       return { ...input, weapon: 0 };
     }
 
-    const visible = foe.alive && canSee(this.arena, eyeOf(me), [foe.x, foe.y + 1.1, foe.z]);
+    const visible = this.chooseTarget(w, me);
+    // With nobody to fight, a dead stand-in keeps the rest simple: it is never visible.
+    const foe = w.players[this.target] ?? NOBODY;
     this.seen = visible ? this.seen + 1 : Math.max(0, this.seen - 3);
     if (visible) this.lastSeen = [foe.x, foe.y, foe.z];
     if (!foe.alive) this.lastSeen = null;
@@ -112,6 +118,7 @@ export class Bot {
       input.jump = this.unstick === 20;
     } else if (visible && this.difficulty !== 'easy' && rand(this.rnd) < 0.006) input.jump = true;
 
+    dir = this.spread(w, me, dir);
     if (dir) {
       const s = Math.sin(input.yaw);
       const c = Math.cos(input.yaw);
@@ -121,8 +128,49 @@ export class Bot {
     return input;
   }
 
+  /**
+   * Picks the nearest enemy in sight, or failing that keeps after the last one. Returns whether the target can be seen.
+   * Only the target is looked at every tick; everyone else six times a second, so eight bots cost little more than eight times one.
+   */
+  private chooseTarget(w: World, me: PlayerState): boolean {
+    const eye = eyeOf(me);
+    const sees = (p: PlayerState): boolean => p.alive && canSee(this.arena, eye, [p.x, p.y + 1.1, p.z]);
+    const now = w.players[this.target];
+    const valid = now?.alive === true && hostile(w, this.target, this.slot);
+    let visible = valid && sees(now);
+    if (--this.rescan > 0 && valid) return visible;
+    this.rescan = 10;
+    let best = this.target;
+    // Someone else has to be clearly closer to be worth turning for.
+    let bd = visible ? Math.hypot(now!.x - me.x, now!.y - me.y, now!.z - me.z) - 4 : Infinity;
+    w.players.forEach((p, i) => {
+      if (i === this.target || !p.alive || !hostile(w, i, this.slot)) return;
+      const d = Math.hypot(p.x - me.x, p.y - me.y, p.z - me.z);
+      if (d < bd && sees(p)) { bd = d; best = i; visible = true; }
+    });
+    if (best !== this.target) { this.target = best; this.seen = 0; } else if (!valid) this.target = -1;
+    return visible;
+  }
+
+  /** Steers away from anyone standing in the same spot, so that groups do not walk inside each other. */
+  private spread(w: World, me: PlayerState, dir: [number, number] | null): [number, number] | null {
+    if (w.players.length < 3 || this.unstick > 0) return dir;
+    for (let i = 0; i < w.players.length; i++) {
+      const p = w.players[i]!;
+      if (i === this.slot || !p.alive || Math.abs(p.y - me.y) > 1) continue;
+      const dx = me.x - p.x;
+      const dz = me.z - p.z;
+      const d = Math.hypot(dx, dz);
+      if (d > 1.1) continue;
+      // Exactly on top of each other there is no direction, so each slot has its own.
+      const away: [number, number] = d > 0.05 ? [dx / d, dz / d] : [Math.cos(this.slot * 0.8), Math.sin(this.slot * 0.8)];
+      if (walk(this.arena, me.x, me.y, me.z, me.x + away[0] * 0.8, me.z + away[1] * 0.8, 0.5) !== null) return this.blend(dir, away, 0.45);
+    }
+    return dir;
+  }
+
   private chooseWeapon(w: World, dist: number, engaged: boolean, skill: Skill): void {
-    const me = w.players[this.slot];
+    const me = w.players[this.slot]!;
     if (this.weaponTicks > 0) this.weaponTicks--;
     const has = (i: WeaponId): boolean => me.mag[i] + me.reserve[i] > 0;
     if (this.weaponTicks > 0 && has(this.weapon)) return;
@@ -135,7 +183,7 @@ export class Bot {
   }
 
   private chooseGoal(w: World, visible: boolean): { node: number; pickup: boolean } {
-    const me = w.players[this.slot];
+    const me = w.players[this.slot]!;
     const lowAmmo = me.mag[0] + me.reserve[0] < 24;
     const nearest = (kind: 'health' | 'ammo'): number => {
       let best = -1;

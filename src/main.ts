@@ -5,12 +5,14 @@ import { ClientMatch } from './net/client';
 import { loadNetConfig } from './net/config';
 import { HostMatch } from './net/host';
 import { Dialler, NetError, createRoom, randomCode, validRoom, type NetErrorCode, type Room } from './net/peer';
-import type { EndReason, SessionStatus } from './net/session';
+import { nameOf, type EndReason, type Seat, type SessionStatus, type View } from './net/session';
+import { makeRules } from './sim/world';
+import type { Rules } from './sim/types';
 import { Assets } from './render/assets';
 import { QualityGovernor } from './render/quality';
 import { Renderer } from './render/renderer';
 import { loadSettings } from './settings';
-import { Hud } from './ui/hud';
+import { Hud, leader, scoreboard } from './ui/hud';
 import { $, Ui } from './ui/ui';
 
 const settings = loadSettings();
@@ -24,6 +26,8 @@ let dialler: Dialler | null = null;
 let attempt = 0;
 let lastLink: SessionStatus['link'] | null = null;
 let overShown = false;
+let roster: readonly Seat[] = [];
+let lobbyShown = '';
 
 const NET_TEXT: Record<NetErrorCode, [string, string]> = {
   'invalid-room': ['That is not a valid room', 'Room codes have 8 letters and numbers. Check the link or code and try again.'],
@@ -36,8 +40,8 @@ const END_TEXT: Record<EndReason, [string, string]> = {
   left: ['Opponent left', 'The other player has left the match.'],
   timeout: ['Connection lost', 'The other player did not come back within 15 seconds.'],
   away: ['You were away too long', 'The match ended because the game was in the background for more than 15 seconds.'],
-  full: ['Room is full', 'Two people are already playing in this room.'],
-  version: ['Different game versions', 'One of you has an older copy of the game. Both players should reload the page.'],
+  full: ['Room is full', 'Every place in this room is taken.'],
+  version: ['Different game versions', 'Someone has an older copy of the game. Everyone should reload the page.'],
 };
 
 async function boot(): Promise<void> {
@@ -59,10 +63,12 @@ function run(renderer: Renderer): void {
   });
   const game = new Game(input, renderer, audio, hud, {
     event: (e, v) => {
-      if (e.k === 'start') { overShown = false; if (ui.current === 'over') play(); ui.say('Get ready.'); }
-      if (e.k === 'kill') {
-        const [a, b] = [v.self.kills, v.foe.kills];
-        ui.say(`${e.t === v.slot ? 'You are down' : `${hud.foeName} is down`}. ${a} to ${b}.`);
+      if (e.k === 'start') { overShown = false; if (ui.current !== null) play(); ui.say('Get ready.'); }
+      // With eight players there is a kill every second or so: only our own are worth interrupting for.
+      if (e.k === 'kill' && (e.p === v.slot || e.t === v.slot)) {
+        const name = (slot: number): string => nameOf(game.session?.roster ?? [], slot);
+        const rival = leader(v);
+        ui.say(`${e.t !== v.slot ? `${name(e.t)} is down` : e.p === e.t || v.rules.size === 2 ? 'You are down' : `${name(e.p)} took you down`}. ${v.scores[v.team[v.slot]!]} to ${rival < 0 ? 0 : v.scores[rival]}.`);
       }
     },
   });
@@ -92,6 +98,8 @@ function run(renderer: Renderer): void {
     $('pause-title').textContent = local ? 'Paused' : 'Menu';
     $('pause-note').textContent = local ? '' : 'The match goes on while this menu is open.';
     $('pause-copy').hidden = room === null;
+    $('pause-team').hidden = !game.view?.rules.teams;
+    if (game.view) scoreboard($<HTMLTableElement>('pause-scores'), game.view, game.session.roster);
     $('screens').classList.add('dim');
     ui.show('pause');
   }
@@ -115,16 +123,50 @@ function run(renderer: Renderer): void {
     ui.overlay(null);
     lastLink = null;
     overShown = false;
+    roster = [];
+    lobbyShown = '';
     if (location.hash) history.replaceState(null, '', location.pathname + location.search);
     ui.show('main');
   }
 
   // --- starting matches ---
+  const newMatch = (rules: Rules, online: boolean, fill: boolean): HostMatch =>
+    new HostMatch({ seed: (Math.random() * 2 ** 31) | 0, rules, online, name: settings.name, bot: fill ? settings.difficulty : null, makeToken: () => randomCode(24) });
   function startBot(): void {
-    hud.foeName = 'Bot';
     overShown = false;
-    game.start(new HostMatch({ seed: (Math.random() * 2 ** 31) | 0, bot: settings.difficulty, online: false }));
+    roster = [];
+    game.start(newMatch(makeRules(settings.players, settings.teams), false, settings.players > 1));
     play();
+  }
+
+  /** The lobby of an online room: the host invites and starts, guests wait. */
+  function showLobby(v: View | null, seats: readonly Seat[]): void {
+    const h = host();
+    const size = seats.length;
+    const here = seats.filter((s) => s.kind === 'human').length;
+    $('lobby-title').textContent = size === 2 ? 'Waiting for an opponent' : 'Waiting for players';
+    $('lobby-text').textContent = !h ? `${here} of ${size} players are here. The host starts the match.`
+      : size === 2 ? 'Send this link. The match starts when it is opened.'
+        : `Send this link. ${here} of ${size} players are here. The match starts when everyone is, or when you start it.`;
+    $('lobby-invite').hidden = $('lobby-start').hidden = h === null;
+    $('lobby-players').hidden = size === 2;
+    if (size === 2) $('lobby-start').hidden = true;
+    $<HTMLButtonElement>('lobby-start').disabled = !h?.canStart;
+    $('lobby-team').hidden = !v?.rules.teams;
+    $('lobby-cancel').textContent = h ? 'Close room' : 'Leave';
+    const mine = v?.team[v.slot];
+    $('lobby-list').replaceChildren(...seats.flatMap((s, i) => {
+      if (s.kind === 'empty') return [];
+      const li = document.createElement('li');
+      li.textContent = `${i === (v?.slot ?? 0) ? `You (${nameOf(seats, i)})` : nameOf(seats, i)}${v?.rules.teams ? `, ${v.team[i] === mine ? 'your' : 'enemy'} team` : ''}`;
+      return [li];
+    }));
+    if (ui.current === 'lobby') return;
+    input.setActive(false);
+    if (document.pointerLockElement) document.exitPointerLock();
+    document.body.dataset['mode'] = 'menu';
+    $('hud').hidden = $('controls').hidden = true;
+    ui.show('lobby');
   }
 
   async function startHost(): Promise<void> {
@@ -133,23 +175,15 @@ function run(renderer: Renderer): void {
     busy('Creating room…');
     try {
       const config = await loadNetConfig();
-      const match = new HostMatch({ seed: (Math.random() * 2 ** 31) | 0, bot: settings.fillBot ? settings.difficulty : null, online: true, makeToken: () => randomCode(24) });
+      const match = newMatch(makeRules(Math.max(2, settings.players), settings.teams), true, settings.fillBot);
       const made = await createRoom(config, (t) => { match.accept(t); });
       if (mine !== attempt) { made.close(); return; }
       room = made;
-      match.onOpponent = (what): void => {
-        overShown = false;
-        hud.foeName = what === 'joined' ? 'Opponent' : 'Bot';
-        const text = what === 'joined' ? 'Opponent joined' : what === 'left' ? 'Opponent left. A bot takes over' : 'Opponent lost connection. A bot takes over';
-        hud.feed(text);
-        ui.say(`${text}.`);
-        if (ui.current !== null) play();
-      };
-      hud.foeName = settings.fillBot ? 'Bot' : 'Opponent';
       overShown = false;
+      roster = [];
       game.start(match);
       $<HTMLInputElement>('room-link').value = link();
-      if (settings.fillBot) { play(); hud.feed('Room open. Copy the link from the menu'); } else { document.body.dataset['mode'] = 'menu'; ui.show('lobby'); }
+      if (settings.fillBot) { play(); hud.feed('Room open. Copy the link from the menu'); } else showLobby(null, match.roster);
     } catch (e) { if (mine === attempt) fail(e); }
   }
 
@@ -164,9 +198,9 @@ function run(renderer: Renderer): void {
       dialler = d;
       const t = await d.dial();
       if (mine !== attempt) { t.close(); d.close(); return; }
-      hud.foeName = 'Opponent';
       overShown = false;
-      game.start(new ClientMatch(t, { redial: () => d.dial(), seed: Date.now() | 0 }));
+      roster = [];
+      game.start(new ClientMatch(t, { redial: () => d.dial(), seed: Date.now() | 0, name: settings.name }));
       play();
     } catch (e) { if (mine === attempt) fail(e); }
   }
@@ -193,13 +227,30 @@ function run(renderer: Renderer): void {
   }
 
   // --- link state, end of match ---
+  /** Tells the player who came, went, dropped out or returned since the last look. */
+  function announce(before: readonly Seat[], now: readonly Seat[], me: number): void {
+    now.forEach((s, i) => {
+      const was = before[i];
+      if (i === me || !was || (was.kind === s.kind && was.name === s.name)) return;
+      const gone = `${s.kind === 'bot' ? '. A bot takes over' : ''}`;
+      const text = s.kind === 'human' ? `${nameOf(now, i)} ${was.kind === 'absent' ? 'is back' : 'joined'}`
+        : s.kind === 'absent' ? `${nameOf(now, i)} lost connection`
+          : was.kind === 'human' || was.kind === 'absent' ? `${nameOf(before, i)} left${gone}` : '';
+      if (!text) return;
+      hud.feed(text);
+      ui.say(`${text}.`);
+    });
+  }
   function follow(): void {
     const s = game.session;
     if (!s) return;
     const { link: now, end, deadline } = s.status;
+    const big = s.roster.length > 2;
     if (now === 'ended' && end) {
       toMenu();
-      ui.message(...END_TEXT[end]);
+      const [title, text] = END_TEXT[end];
+      if (big && end === 'left') ui.message('The host left', 'The match ended because the host closed the room.');
+      else ui.message(title, big && end === 'timeout' ? 'The connection to the host was lost.' : text);
       return;
     }
     if (now === 'reconnecting') {
@@ -209,20 +260,32 @@ function run(renderer: Renderer): void {
     lastLink = now;
 
     const v = game.view;
+    if (v && s.roster !== roster) { announce(roster, s.roster, v.slot); roster = s.roster; }
+    if (v?.phase === 'waiting' && (ui.current === null || ui.current === 'lobby' || ui.current === 'over')) {
+      const key = JSON.stringify([s.roster, v.team]);
+      if (key !== lobbyShown || ui.current !== 'lobby') { lobbyShown = key; showLobby(v, s.roster); }
+      // The start event can overtake the snapshot that says so, which would leave a guest in the lobby.
+    } else if (v && v.phase !== 'waiting' && ui.current === 'lobby') play();
     if (v?.phase === 'over' && v.winner !== -1) {
       if (!overShown) {
         overShown = true;
         input.setActive(false);
         if (document.pointerLockElement) document.exitPointerLock();
-        $('over-title').textContent = v.winner === v.slot ? 'Victory' : 'Defeat';
-        $('over-score').textContent = `You ${v.self.kills}, ${hud.foeName} ${v.foe.kills}`;
+        const mine = v.team[v.slot]!;
+        const rival = leader(v);
+        $('over-title').textContent = v.winner === mine ? 'Victory' : 'Defeat';
+        $('over-score').textContent = v.rules.teams ? `Your team ${v.scores[mine]}, enemies ${v.scores[rival]}`
+          : big ? `You ${v.scores[mine]}, ${v.winner === mine ? 'second' : 'winner'} ${nameOf(s.roster, rival)} ${v.scores[rival]}`
+            : `You ${v.scores[mine]}, ${nameOf(s.roster, rival)} ${v.scores[rival]}`;
+        scoreboard($<HTMLTableElement>('over-scores'), v, s.roster);
         $('screens').classList.add('dim');
         ui.show('over');
       }
-      const { self, foe } = s.status.rematch;
-      const wait = self && !foe && now === 'connected';
+      const { self, others } = s.status.rematch;
+      // In a larger match the host's word is enough.
+      const wait = self && now === 'connected' && (big || !others);
       $<HTMLButtonElement>('rematch').disabled = wait;
-      const note = wait ? 'Waiting for the other player…' : foe ? 'The other player wants a rematch.' : '';
+      const note = wait ? (big ? 'Waiting for the host…' : 'Waiting for the other player…') : others ? (big ? 'Someone wants a rematch.' : 'The other player wants a rematch.') : '';
       if ($('over-note').textContent !== note) { $('over-note').textContent = note; if (note) ui.say(note); }
     }
   }
@@ -243,6 +306,9 @@ function run(renderer: Renderer): void {
   $('over-leave').addEventListener('click', toMenu);
   $('overlay-leave').addEventListener('click', toMenu);
   $('rematch').addEventListener('click', () => game.session?.requestRematch());
+  $('lobby-start').addEventListener('click', () => host()?.start());
+  $('lobby-team').addEventListener('click', () => game.session?.switchTeam());
+  $('pause-team').addEventListener('click', () => { game.session?.switchTeam(); play(); });
   $('open-settings').addEventListener('click', () => { ui.open('settings'); });
   $('pause-settings').addEventListener('click', () => { ui.open('settings'); });
   $('open-help').addEventListener('click', () => { ui.open('help'); });

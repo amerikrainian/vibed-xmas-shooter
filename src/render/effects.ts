@@ -31,13 +31,13 @@ export class Effects {
     this.points = new Points(g, new PointsMaterial({ size: 0.14, vertexColors: true, transparent: true, opacity: 0.95, depthWrite: false }));
     this.points.frustumCulled = false;
     this.root.add(this.points);
-    for (let i = 0; i < 24; i++) {
+    for (let i = 0; i < 48; i++) {
       const mesh = new Mesh(new BoxGeometry(0.03, 0.03, 1), new MeshBasicMaterial({ color: 0xffb040, transparent: true, blending: NormalBlending, depthWrite: false }));
       mesh.visible = false;
       this.tracers.push({ mesh, life: 0 });
       this.root.add(mesh);
     }
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < 8; i++) {
       const mesh = new Mesh(new SphereGeometry(1, 16, 10), new MeshBasicMaterial({ color: 0xffa050, transparent: true, blending: AdditiveBlending, depthWrite: false }));
       mesh.visible = false;
       this.blasts.push({ mesh, life: 0 });

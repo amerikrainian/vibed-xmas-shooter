@@ -1,6 +1,6 @@
 # Snowdown Arena
 
-A 1v1 first-person arena shooter that runs in the browser on desktop and phones. Play against a bot, or send a friend a link and play directly, browser to browser. First to 10 kills wins.
+A first-person arena shooter for one to eight players that runs in the browser on desktop and phones. Play against bots, or send friends a link and play directly, browser to browser, everyone for themselves or in two teams.
 
 It is a static site: there is no game server.
 
@@ -31,13 +31,25 @@ The game shows the controls for whichever input was used last. Aim assist applie
 - Shotgun: eight pellets, devastating up close
 - Launcher: slow shots with splash damage, which can hurt you too
 - Gingerbread on a red ring restores 40 health. A crate on a blue ring gives ammunition for every weapon.
-- Blowing yourself up gives your opponent a point.
+- Blowing yourself up gives the other side a point, or costs you one when there are several other sides.
+
+### 1.4 Match sizes and teams
+
+| Players | Points to win alone | Points to win in teams |
+| --- | --- | --- |
+| 1 | Practice, no opponents | - |
+| 2 | 10 | - |
+| 3 to 4 | 15 | 20 |
+| 5 to 6 | 20 | 30 |
+| 7 to 8 | 20 | 40 |
+
+Each of the eight places has its own character, and players without a name go by it. In team matches, teammates have a name above them and a blue ring, and enemies a red ring. Teammates cannot hurt each other. "Switch team" in the menu trades places with a bot or an empty place on the other side. Your name is in the settings.
 
 ## 2. Playing online
 
-1. Choose "Create online room" and send the link. Tick "Fill the empty slot with a bot" to play while you wait.
-2. The other player opens the link and chooses "Join match".
-3. If either player leaves the page, the match pauses for up to 15 seconds and then ends.
+1. Choose the number of players and teams, then "Create online room", and send the link. Tick "Fill empty places with bots" to play while you wait.
+2. The others open the link and choose "Join match". Without bots, a room for more than two waits in a lobby until it is full or the host starts the match. Later players join the running match.
+3. With two players, the match pauses for up to 15 seconds if either leaves the page, and then ends. With more, it goes on: a bot covers for the missing player if bots are on, and after 15 seconds their place is free again. If the host is away, everyone waits.
 
 The menu pauses bot matches, but not online ones.
 
@@ -90,8 +102,8 @@ Online, the host's browser runs the simulation:
 
 1. The client sends its inputs 60 times a second, each packet repeating the last five.
 2. The client also applies them at once to its own copy of the player. When a snapshot arrives (30 per second) it starts again from the host's result, replays what the host has not seen yet, and fades out any difference.
-3. The opponent is drawn 100 ms in the past, blended between snapshots.
-4. For hitscan shots the host moves the target back to where the client saw it, by at most 300 ms.
+3. The other players are drawn 100 ms in the past, blended between snapshots. With more than one guest there are 20 snapshots a second, and each guest gets full details only of their own player. A host with seven guests uploads about 0.75 Mbit/s.
+4. For hitscan shots the host moves the targets back to where the client saw it, by at most 300 ms.
 5. State travels on an unordered channel without retransmission. Events such as hits and kills travel on a reliable one.
 
 `DECISIONS.md` explains the reasons behind these choices.
@@ -114,7 +126,7 @@ Online, the host's browser runs the simulation:
 1. **No TURN server.** Players connect directly. This fails on some networks, typically strict office, school or mobile ones, and the game then says so. A TURN server can be added as described in section 5.
 2. **Matchmaking uses the public PeerJS broker**, which has no guaranteed uptime. Bot matches do not need it.
 3. **The host is trusted.** The host's browser decides everything, so a host who modifies the game can cheat, and hosting has no network delay. Clients can only send inputs, which are checked.
-4. Direct connections reveal each player's IP address to the other, as with any peer-to-peer game.
+4. Direct connections reveal IP addresses between the host and each guest, as with any peer-to-peer game.
 5. If the host closes the page, the match is over. There is no host migration.
 6. Testing on phones was done with emulated devices (WebKit and Chromium), not real ones.
 

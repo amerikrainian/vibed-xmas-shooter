@@ -3,7 +3,7 @@ import { MAX_SPEED } from '../../src/sim/constants';
 import { anglesTo } from '../../src/sim/math';
 import { neutralInput, placePlayer } from '../../src/sim/player';
 import { InputQueue } from '../../src/net/host';
-import { decodeInputs, decodeMessage, decodeSnapshot, encodeInputs, encodeMessage, encodeSnapshot } from '../../src/net/protocol';
+import { PROTOCOL, decodeInputs, decodeMessage, decodeSnapshot, encodeInputs, encodeMessage, encodeSnapshots } from '../../src/net/protocol';
 import { createWorld } from '../../src/sim/world';
 import { BAD_LINK, Rig, STEP } from './net.shared';
 
@@ -35,20 +35,20 @@ describe('150 ms round trip, 5% loss', () => {
     expect(r.client.stats.corrections).toBeLessThan(60);
     r.run(60);
     const c = r.client.view(1)!.self;
-    const h = r.host.world.players[1];
+    const h = r.host.world.players[1]!;
     expect(Math.hypot(c.x - h.x, c.y - h.y, c.z - h.z)).toBeLessThan(0.02);
   });
 
   it('draws the opponent smoothly', () => {
     const r = new Rig();
     r.run(WARM);
-    placePlayer(r.host.world.players[0], 0, 0, 12, 0);
+    placePlayer(r.host.world.players[0]!, 0, 0, 12, 0);
     r.run(60);
-    let last = r.client.view(1)!.foe;
+    let last = r.client.view(1)!.players[0]!;
     let worst = 0;
     let n = 0;
     r.onTick = () => {
-      const f = r.client.view(1)!.foe;
+      const f = r.client.view(1)!.players[0]!;
       worst = Math.max(worst, Math.hypot(f.x - last.x, f.z - last.z));
       last = f;
     };
@@ -60,16 +60,16 @@ describe('150 ms round trip, 5% loss', () => {
     const r = new Rig();
     r.run(WARM);
     const w = r.host.world;
-    placePlayer(w.players[0], -9, 0, -11.5, 0);
-    placePlayer(w.players[1], 3, 0, -11.5, 0);
+    placePlayer(w.players[0]!, -9, 0, -11.5, 0);
+    placePlayer(w.players[1]!, 3, 0, -11.5, 0);
     r.run(40);
-    w.players[0].protect = 0;
-    r.onTick = () => { w.players[0].hp = 100; };
+    w.players[0]!.protect = 0;
+    r.onTick = () => { w.players[0]!.hp = 100; };
     let n = 0;
     r.clientEvents.length = 0;
     r.run(150, () => ({ ...neutralInput(0), fwd: Math.sin(++n / 12) }), () => {
       const v = r.client.view(1)!;
-      const a = anglesTo(v.foe.x - v.self.x, v.foe.y + 1 - (v.self.y + 1.6), v.foe.z - v.self.z);
+      const a = anglesTo(v.players[0]!.x - v.self.x, v.players[0]!.y + 1 - (v.self.y + 1.6), v.players[0]!.z - v.self.z);
       return { ...neutralInput(a.yaw, a.pitch), fire: true };
     });
     r.run(30);
@@ -155,7 +155,7 @@ describe('presence', () => {
     expect(r.host.status.link).toBe('connected');
     expect(r.client.status.link).toBe('connected');
 
-    const kills = (r.host.world.players[1].kills = 4);
+    const kills = (r.host.world.players[1]!.kills = 4);
     r.link.drop('ice failed');
     await r.runAsync(240);
     expect(r.host.status.link).toBe('connected');
@@ -170,7 +170,7 @@ describe('presence', () => {
     const got: unknown[] = [];
     c.bind({ event: (d) => got.push(decodeMessage(d)), state: () => undefined, closed: () => undefined });
     r.host.accept(h);
-    c.sendEvent(encodeMessage({ t: 'hello', v: 1, token: 'guess' }));
+    c.sendEvent(encodeMessage({ t: 'hello', v: PROTOCOL, token: 'guess', name: '' }));
     r.run(40);
     expect(got).toEqual([{ t: 'reject', reason: 'full' }]);
     expect(r.host.status.link).toBe('connected');
@@ -181,15 +181,16 @@ describe('presence', () => {
 
   it('fills the empty slot with a bot until someone joins, and again after they leave', () => {
     const r = new Rig(BAD_LINK, 3, 'easy');
-    const said: string[] = [];
-    r.host.onOpponent = (w) => said.push(w);
+    const kinds = (): string[] => r.host.roster.map((x) => x.kind);
+    expect(kinds()).toEqual(['human', 'bot']);
     r.host.tick(neutralInput(), 1000);
     expect(r.host.world.tick).toBe(1);
     r.run(WARM);
     expect(r.host.status.link).toBe('connected');
+    expect(kinds()).toEqual(['human', 'human']);
     r.client.dispose();
     r.run(300);
-    expect(said).toEqual(['joined', 'left']);
+    expect(kinds()).toEqual(['human', 'bot']);
     expect(r.host.status.link).toBe('waiting');
     expect(r.host.world.phase).toBe('playing');
   });
@@ -197,7 +198,7 @@ describe('presence', () => {
 
 describe('validation', () => {
   const w = createWorld(1);
-  const snap = encodeSnapshot(w, 5, 1, false);
+  const snap = encodeSnapshots(w, false)(1, 5, 1);
   it('round-trips real messages', () => {
     expect(decodeSnapshot(snap)).toMatchObject({ tick: 0, ack: 5, phase: 'countdown' });
     const i = { ts: 5, inputs: [{ seq: 1, view: 2.5, input: { ...neutralInput(1, 0.5, 2), fire: true } }] };

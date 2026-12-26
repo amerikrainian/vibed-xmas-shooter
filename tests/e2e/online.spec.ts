@@ -17,10 +17,7 @@ async function pair(browser: Browser, joinWith: 'desktop' | 'touch'): Promise<{ 
   await Promise.all([playing(host), playing(guest)]);
   return { host, guest, bad: [...bad, ...bad2] };
 }
-const score = async (p: Page): Promise<[number, number]> => {
-  const v = (await state(p)).view!;
-  return v.slot === 0 ? [v.self.kills, v.foe.kills] : [v.foe.kills, v.self.kills];
-};
+const score = async (p: Page): Promise<readonly number[]> => (await state(p)).view!.scores;
 
 for (const how of ['desktop', 'touch'] as const)
   test(`a ${how} page joins a desktop page by link and both register a kill`, async ({ browser }) => {
@@ -94,4 +91,42 @@ test('a bot fills the slot until a player joins', async ({ browser }) => {
   await open(third, `#room=${code}`);
   await third.click('#invite-join');
   await expect(third.locator('#message-title')).toHaveText('Room is full', { timeout: 15_000 });
+});
+
+test('four pages share a team match: lobby, late joiner, leaving, and the host closing', async ({ browser }) => {
+  const pages: Page[] = [];
+  const bad: string[] = [];
+  for (let i = 0; i < 4; i++) pages.push(await (await browser.newContext({ viewport: { width: 480, height: 300 } })).newPage());
+  const [host, a, b, late] = pages as [Page, Page, Page, Page];
+  bad.push(...await open(host));
+  await host.selectOption('#players', '4');
+  await host.selectOption('#teams', 'two');
+  await host.click('#host');
+  await shown(host, 'lobby');
+  await expect(host.locator('#lobby-start')).toBeDisabled();
+  const hash = new URL(await host.inputValue('#room-link')).hash;
+  for (const p of [a, b]) {
+    bad.push(...await open(p, hash));
+    await p.click('#invite-join');
+    await shown(p, 'lobby');
+    await expect(p.locator('#lobby-start')).toBeHidden();
+  }
+  await expect(host.locator('#lobby-list li')).toHaveCount(3);
+  await host.click('#lobby-start');
+  await Promise.all([host, a, b].map(playing));
+  for (const p of [host, a, b]) await expect.poll(async () => (await state(p)).screen).toBeNull();
+  bad.push(...await open(late, hash));
+  await late.click('#invite-join');
+  await playing(late);
+  await expect.poll(async () => (await state(a)).roster.map((s) => s.kind)).toEqual(['human', 'human', 'human', 'human']);
+  expect((await Promise.all(pages.map(state))).map((s) => s.view!.slot)).toEqual([0, 1, 2, 3]);
+  await b.keyboard.press('Escape');
+  await expect(b.locator('#pause-scores tbody tr')).toHaveCount(4);
+  await b.click('#leave');
+  await expect.poll(async () => (await state(a)).roster[2]?.kind).toBe('empty');
+  expect((await state(a)).status).toMatchObject({ link: 'connected' });
+  await host.keyboard.press('Escape');
+  await host.click('#leave');
+  await expect(a.locator('#message-title')).toHaveText('The host left');
+  expect(bad).toEqual([]);
 });

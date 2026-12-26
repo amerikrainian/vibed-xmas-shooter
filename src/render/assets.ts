@@ -4,7 +4,8 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 export interface Model { scene: Group; clips: AnimationClip[] }
 export const PACKS = {
-  'mini-characters': ['character-soldier', 'character-worker'],
+  // One per player slot, chosen to differ in outline as well as in colour.
+  'mini-characters': ['character-soldier', 'character-worker', 'character-alien', 'character-knight', 'character-male-b', 'character-male-c', 'character-female-b', 'character-male-d'],
   'blaster-kit': ['blaster-d', 'blaster-n', 'blaster-q', 'crate-small', 'grenade-a'],
   'holiday-kit': ['cabin-wall', 'cabin-window-a', 'cabin-wall-low', 'floor-wood-snow', 'floor-stone', 'tree-decorated-snow', 'tree-snow-a', 'tree-snow-b',
     'rocks-large', 'snowman-hat', 'present-a-cube', 'present-b-cube', 'lantern', 'lights-colored', 'gingerbread-man', 'snow-pile', 'nutcracker'],
@@ -29,6 +30,10 @@ export class Assets {
       }
       progress(++done, jobs.length);
     }));
+    // The characters all use one texture, so one material will do.
+    let shared: Material | null = null;
+    for (const n of PACKS['mini-characters'])
+      this.models.get(n)?.scene.traverse((o) => { if (o instanceof Mesh) o.material = shared ??= o.material as Material; });
   }
   get(n: ModelName): Model | null { return this.models.get(n) ?? null; }
 

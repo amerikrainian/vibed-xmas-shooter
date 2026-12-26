@@ -59,7 +59,7 @@ function build(): Arena {
       { kind: 'health', x: -7 * s, y: 0, z: 11 * s },
       { kind: 'ammo', x: -13 * s, y: 0, z: -6 * s },
     );
-    for (const [x, y, z] of [[-18.5, 0, 12], [-13, 0, 12.5], [-18, 0, -12], [-17.5, UPPER, -3]] as Vec3[])
+    for (const [x, y, z] of [[-18.5, 0, 12], [-13, 0, 12.5], [-18, 0, -12], [-17.5, UPPER, -3], [-3, 0, -12.5], [-10.5, 0, 0]] as Vec3[])
       spawns.push({ x: x * s, y, z: z * s, yaw: Math.atan2(x * s, z * s) });
   }
   const hx = 20;

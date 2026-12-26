@@ -1,5 +1,7 @@
 const NAMES = ['rifle', 'shotgun', 'launcher', 'explosion', 'step0', 'step1', 'step2', 'step3', 'wood0', 'wood1', 'wood2', 'wood3',
   'hurt', 'death', 'hit', 'kill', 'land', 'click', 'health', 'ammo', 'reload', 'empty', 'win', 'lose', 'count', 'go'] as const;
+/** Placed sounds playing at once. HRTF is costly on phones, and beyond this nobody can tell them apart. */
+const MAX_PLACED = 24;
 export type SoundName = (typeof NAMES)[number];
 
 /** Web Audio playback with 3D placement. Silent until the first user gesture, as browsers require. */
@@ -8,6 +10,7 @@ export class Audio {
   private master: GainNode | null = null;
   private readonly buffers = new Map<SoundName, AudioBuffer>();
   private volume = 0.7;
+  private placed = 0;
 
   constructor() {
     const unlock = (): void => { this.unlock(); };
@@ -60,7 +63,7 @@ export class Audio {
 
   play(n: SoundName, gain = 1, at?: { x: number; y: number; z: number }, rate = 1): void {
     const buf = this.buffers.get(n);
-    if (!buf || !this.ctx || !this.master || this.ctx.state !== 'running') return;
+    if (!buf || !this.ctx || !this.master || this.ctx.state !== 'running' || (at && this.placed >= MAX_PLACED)) return;
     const src = this.ctx.createBufferSource();
     src.buffer = buf;
     src.playbackRate.value = rate * (0.96 + Math.random() * 0.08);
@@ -68,6 +71,8 @@ export class Audio {
     g.gain.value = gain;
     src.connect(g);
     if (at) {
+      this.placed++;
+      src.onended = (): void => { this.placed--; };
       const p = this.ctx.createPanner();
       p.panningModel = 'HRTF';
       p.distanceModel = 'inverse';

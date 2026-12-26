@@ -53,14 +53,26 @@ export function buildNav(arena: Arena): Nav {
             a.links.push({ to, cost: Math.hypot(di, dk) + (a.y - b.y > 1 ? 1.5 : 0) });
           }
 
+  // Linked nodes by cell. Bots ask for the nearest one constantly, so only the cells around the point are searched.
+  const grid: number[][] = Array.from({ length: nx * nz }, (_, c) => cells.get(key(Math.floor(c / nz), c % nz))!.filter((id) => nodes[id]!.links.length > 0));
   const nearest = (x: number, y: number, z: number): number => {
+    const ci = Math.min(nx - 1, Math.max(0, Math.floor(x + arena.hx)));
+    const ck = Math.min(nz - 1, Math.max(0, Math.floor(z + arena.hz)));
     let best = 0;
     let bd = Infinity;
-    nodes.forEach((n, i) => {
-      if (n.links.length === 0) return;
-      const d = (n.x - x) ** 2 + (n.z - z) ** 2 + ((n.y - y) * 3) ** 2;
-      if (d < bd) { bd = d; best = i; }
-    });
+    // Nodes in ring r are at least r - 0.5 metres away, so a closer find ends the search.
+    for (let r = 0; r < Math.max(nx, nz) && (r === 0 || bd >= (r - 0.5) ** 2); r++)
+      for (let i = Math.max(0, ci - r); i <= Math.min(nx - 1, ci + r); i++) {
+        const edge = i === ci - r || i === ci + r;
+        for (let k = ck - r; k <= ck + r; k += edge || r === 0 ? 1 : 2 * r) {
+          if (k < 0 || k >= nz) continue;
+          for (const id of grid[i * nz + k]!) {
+            const n = nodes[id]!;
+            const d = (n.x - x) ** 2 + (n.z - z) ** 2 + ((n.y - y) * 3) ** 2;
+            if (d < bd || (d === bd && id < best)) { bd = d; best = id; }
+          }
+        }
+      }
     return best;
   };
 

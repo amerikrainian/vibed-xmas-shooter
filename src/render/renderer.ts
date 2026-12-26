@@ -1,14 +1,14 @@
 import {
-  Color, DirectionalLight, Fog, Group, HemisphereLight, Mesh, MeshBasicMaterial, PCFShadowMap, PerspectiveCamera, RingGeometry, Scene, SphereGeometry, Vector3, WebGLRenderer, type Object3D,
+  Color, DirectionalLight, Fog, Frustum, Group, HemisphereLight, Matrix4, Mesh, MeshBasicMaterial, PCFShadowMap, PerspectiveCamera, RingGeometry, Scene, Sphere, SphereGeometry, Vector3, WebGLRenderer, type Object3D,
 } from 'three';
 import { ARENA } from '../sim/arena';
 import { EYE_HEIGHT, LAUNCHER } from '../sim/constants';
 import type { PlayerState, Slot, Vec3 } from '../sim/types';
-import type { View } from '../net/session';
+import { nameOf, type Seat, type View } from '../net/session';
 import type { Quality } from '../settings';
 import { buildArena } from './arenaView';
 import type { Assets } from './assets';
-import { Character, gunModel } from './characters';
+import { Character, LOOKS, gunModel } from './characters';
 import { Effects } from './effects';
 import { PRESETS } from './quality';
 
@@ -26,7 +26,11 @@ export class Renderer {
   private readonly guns: Object3D[] = [];
   private readonly flash: Mesh;
   private readonly sun = new DirectionalLight(0xfff1dc, 2.4);
-  private readonly bodies: [Character, Character];
+  /** By slot, made when the slot is first occupied. */
+  private readonly bodies: (Character | undefined)[] = [];
+  private readonly frustum = new Frustum();
+  private readonly matrix = new Matrix4();
+  private readonly bounds = new Sphere(new Vector3(), 2.5);
   private readonly pickups: { root: Group; item: Object3D; ring: Mesh }[] = [];
   private readonly rockets: Object3D[] = [];
   private kick = 0;
@@ -39,8 +43,10 @@ export class Renderer {
   private shake = 0;
   quality: Quality = 'medium';
 
-  constructor(canvas: HTMLCanvasElement, assets: Assets) {
+  constructor(canvas: HTMLCanvasElement, private readonly assets: Assets) {
     this.gl = new WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    // Checking waits for the driver to finish each shader, which shows as a stutter when a match starts.
+    this.gl.debug.checkShaderErrors = import.meta.env.DEV;
     this.gl.autoClear = false;
     this.gl.info.autoReset = false; // two passes make one frame
     this.gl.shadowMap.type = PCFShadowMap;
@@ -52,9 +58,6 @@ export class Renderer {
     Object.assign(c, { left: -25, right: 25, top: 21, bottom: -21, near: 4, far: 60 });
     this.sun.shadow.bias = -0.0008;
     this.sun.shadow.normalBias = 0.03;
-
-    this.bodies = [new Character(assets, 'character-soldier'), new Character(assets, 'character-worker')];
-    for (const b of this.bodies) { b.root.visible = false; this.scene.add(b.root); }
 
     for (const p of ARENA.pickups) {
       const health = p.kind === 'health';
@@ -70,7 +73,7 @@ export class Renderer {
       this.scene.add(root);
       this.pickups.push({ root, item, ring });
     }
-    for (let i = 0; i < 8; i++) {
+    for (let i = 0; i < 24; i++) {
       const m = assets.get('grenade-a');
       const r: Object3D = m ? m.scene.clone(true) : new Mesh(new SphereGeometry(0.15), new MeshBasicMaterial({ color: 0xff8a30 }));
       if (m) r.scale.setScalar(1.6);
@@ -129,7 +132,7 @@ export class Renderer {
     muzzle.y += (self ? -0.14 : -0.75) + Math.sin(pitch) * 0.6;
     for (const e of ends) { this.effects.tracer(muzzle, e); this.effects.impact(e); }
     if (self) { this.kick = w === 0 ? 0.5 : 1; this.flashFor = 0.05; if (w === LAUNCHER) this.shake = Math.max(this.shake, 0.15); }
-    else { this.bodies[slot].shoot(); this.effects.burst([muzzle.x, muzzle.y, muzzle.z], 4, 0xffd27a, 2, 0.12); }
+    else { this.bodies[slot]?.shoot(); this.effects.burst([muzzle.x, muzzle.y, muzzle.z], 4, 0xffd27a, 2, 0.12); }
   }
 
   boom(at: Vec3): void {
@@ -139,15 +142,15 @@ export class Renderer {
   }
 
   /** Moves everything to match the view and draws one frame. */
-  draw(v: View | null, look: { yaw: number; pitch: number }, dt: number): void {
+  draw(v: View | null, look: { yaw: number; pitch: number }, dt: number, roster: readonly Seat[] = []): void {
     this.time += dt;
     this.effects.update(dt);
-    if (v) this.place(v, look, dt);
+    if (v) this.place(v, look, dt, roster);
     else {
       const a = this.time * 0.06;
       this.camera.position.set(Math.cos(a) * 17, 8.5, Math.sin(a) * 12);
       this.camera.lookAt(0, 1.5, 0);
-      for (const b of this.bodies) b.root.visible = false;
+      for (const b of this.bodies) if (b) b.root.visible = false;
       for (const r of this.rockets) r.visible = false;
       this.pickups.forEach((p) => { p.item.visible = true; this.float(p.item); });
     }
@@ -162,7 +165,16 @@ export class Renderer {
     item.rotation.y = this.time * 1.5;
   }
 
-  private place(v: View, look: { yaw: number; pitch: number }, dt: number): void {
+  private body(slot: Slot): Character {
+    let b = this.bodies[slot];
+    if (!b) {
+      b = this.bodies[slot] = new Character(this.assets, LOOKS[slot % LOOKS.length]!);
+      this.scene.add(b.root);
+    }
+    return b;
+  }
+
+  private place(v: View, look: { yaw: number; pitch: number }, dt: number, roster: readonly Seat[]): void {
     const s = v.self;
     // Steps and respawns move the feet at once; the eye follows a little later, except when it is far off.
     const eye = s.y + EYE_HEIGHT;
@@ -177,12 +189,16 @@ export class Renderer {
       this.camera.position.set(s.x, s.y + 2.6, s.z);
       this.camera.rotation.set(-0.55, look.yaw, 0, 'YXZ');
     }
-    const foeSlot: Slot = v.slot === 0 ? 1 : 0;
-    this.bodies[v.slot].root.visible = false;
-    if (!s.alive && s.deaths > 0) this.bodies[v.slot].update(s, dt);
-    else this.bodies[v.slot].update({ ...s, protect: 0 }, 0);
-    if (s.alive) this.bodies[v.slot].root.visible = false;
-    this.bodies[foeSlot].update(v.foe, dt);
+    this.camera.updateMatrixWorld();
+    this.frustum.setFromProjectionMatrix(this.matrix.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse));
+    for (let i = 0; i < Math.max(v.players.length, this.bodies.length); i++) {
+      const p = v.players[i];
+      if (!p?.present || (i === v.slot && (s.alive || s.deaths === 0))) { const b = this.bodies[i]; if (b) b.root.visible = false; continue; }
+      const b = this.body(i);
+      this.bounds.center.set(p.x, p.y + 1, p.z);
+      b.mark(!v.rules.teams || i === v.slot ? null : v.team[i] === v.team[v.slot] ? 'ally' : 'enemy', nameOf(roster, i));
+      b.update(p, dt, this.frustum.intersectsSphere(this.bounds));
+    }
 
     this.pickups.forEach((p, i) => {
       const ready = v.pickups[i] === 0;

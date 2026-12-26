@@ -85,6 +85,12 @@ h1:focus-visible { outline: none; }
 input:not([type]), input[readonly] { min-height: 48px; padding: 6px 12px; border-radius: 10px; border: 1px solid var(--line); background: #0f1b2d; width: 100%; user-select: text; -webkit-user-select: text; }
 fieldset legend { padding: 0; margin-bottom: 5px; }
 #difficulty label { flex: 1; }
+#match select { flex: 1; min-height: 48px; min-width: 84px; }
+.scores { width: 100%; border-collapse: collapse; }
+.scores caption { text-align: left; font-weight: 700; }
+.scores :is(th, td) { padding: 3px 8px; text-align: right; border-bottom: 1px solid var(--line); }
+.scores :is(th, td):first-child { text-align: left; }
+#lobby-invite, #lobby-players { display: grid; gap: 11px; }
 #difficulty input { position: absolute; opacity: 0; }
 #difficulty span { display: grid; place-items: center; min-height: 48px; border: 1px solid var(--line); border-radius: 10px; cursor: pointer; }
 #difficulty input:checked + span { background: #dfeaff; color: #14223a; font-weight: 700; }
@@ -93,7 +99,7 @@ fieldset legend { padding: 0; margin-bottom: 5px; }
 .check input { width: 24px; height: 24px; flex: none; accent-color: var(--accent); }
 .grid { display: grid; grid-template-columns: auto 1fr 3.4em; gap: 2px 14px; align-items: center; }
 .grid input, .grid select { min-height: 48px; width: 100%; accent-color: var(--accent); }
-.grid select { background: #0f1b2d; border: 1px solid var(--line); border-radius: 10px; padding: 0 10px; }
+.grid select, #match select { background: #0f1b2d; border: 1px solid var(--line); border-radius: 10px; padding: 0 10px; }
 .grid output { text-align: right; font-variant-numeric: tabular-nums; }
 #overlay { position: absolute; inset: 0; z-index: 6; display: grid; place-items: center; background: rgba(10, 18, 32, 0.6); }
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 20px 26px; text-align: center; display: grid; gap: 12px; max-width: min(440px, 92vw); }
@@ -108,12 +114,13 @@ fieldset legend { padding: 0; margin-bottom: 5px; }
   [data-screen='main'] :is(h1, .sub, #join-form) { grid-column: 1 / -1; }
   [data-screen='main'] h1 { grid-column: 1 / -1; }
   [data-screen='main'] .sub { display: none; }
-  [data-screen='main'] #difficulty { grid-row: 2 / 4; }
+  [data-screen='main'] #match { grid-row: 3; }
   [data-screen='main'] .check { font-size: 14px; line-height: 1.2; }
-  [data-screen='main'] > .two { grid-column: 1 / -1; }
+  [data-screen='main'] > .check { grid-row: 4; }
+  [data-screen='main'] > .two { grid-column: 2; grid-row: 4; }
   #join-form label { flex: none; }
   [data-screen='pause'] { grid-template-columns: 1fr 1fr; }
-  [data-screen='pause'] :is(h1, p) { grid-column: 1 / -1; }
+  [data-screen='pause'] :is(h1, p, table) { grid-column: 1 / -1; }
   #stats > div { min-width: 0; padding: 5px 12px; }
   .bar { width: 64px; }
 }

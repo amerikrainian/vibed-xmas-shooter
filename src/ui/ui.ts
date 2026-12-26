@@ -1,3 +1,4 @@
+import { cleanName } from '../net/session';
 import { RANGES, saveSettings, type Quality, type Settings } from '../settings';
 
 export const $ = <T extends HTMLElement = HTMLElement>(id: string): T => document.getElementById(id) as T;
@@ -66,6 +67,20 @@ export class Ui {
       el.checked = s[k];
       el.addEventListener('change', () => { s[k] = el.checked; done(k); });
     }
+    const players = $<HTMLSelectElement>('players');
+    const teams = $<HTMLSelectElement>('teams');
+    const match = (): void => {
+      teams.disabled = s.players < 3;
+      $('play-bot').textContent = s.players === 1 ? 'Practise alone' : s.players === 2 ? 'Play against a bot' : 'Play with bots';
+    };
+    players.value = String(s.players);
+    teams.value = s.teams ? 'two' : 'none';
+    match();
+    players.addEventListener('change', () => { s.players = Number(players.value); match(); done('players'); });
+    teams.addEventListener('change', () => { s.teams = teams.value === 'two'; done('teams'); });
+    const name = $<HTMLInputElement>('s-name');
+    name.value = s.name;
+    name.addEventListener('change', () => { name.value = s.name = cleanName(name.value); done('name'); });
     for (const el of document.querySelectorAll<HTMLInputElement>('[name="difficulty"]')) {
       el.checked = el.value === s.difficulty;
       el.addEventListener('change', () => { if (el.checked) { s.difficulty = el.value as Settings['difficulty']; done('difficulty'); } });
