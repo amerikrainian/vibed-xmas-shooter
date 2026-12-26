@@ -1,5 +1,5 @@
 import { expect } from 'vitest';
-import { ARENA, blocked } from '../../src/sim/arena';
+import { blocked } from '../../src/sim/arena';
 import { Bot, type Difficulty } from '../../src/sim/bot';
 import { secs } from '../../src/sim/constants';
 import type { Rules } from '../../src/sim/types';
@@ -8,8 +8,8 @@ import { createWorld, hostile, makeRules, stepWorld } from '../../src/sim/world'
 export interface Result { ticks: number; winner: number; hash: number; scores: number[]; longestStill: number }
 
 /** Plays one full bot match and checks every invariant on every tick. Levels repeat over the slots. */
-export function playMatch(seed: number, levels: readonly Difficulty[], rules: Rules = makeRules(2), maxTicks = secs(900)): Result {
-  const w = createWorld(seed, rules);
+export function playMatch(seed: number, levels: readonly Difficulty[], rules: Rules = makeRules(2), map = 0, maxTicks = secs(900)): Result {
+  const w = createWorld(seed, rules, map);
   const bots = w.players.map((_, i) => new Bot(i, levels[i % levels.length]!, seed * (31 - 14 * i) + i + 1));
   const still = bots.map(() => ({ x: 0, z: 0, ticks: 0 }));
   let longestStill = 0;
@@ -21,8 +21,8 @@ export function playMatch(seed: number, levels: readonly Difficulty[], rules: Ru
       const where = `seed ${seed} tick ${w.tick} slot ${i} at ${p.x},${p.y},${p.z}`;
       const sum = p.x + p.y + p.z + p.vx + p.vy + p.vz + p.yaw + p.pitch + p.hp;
       if (!Number.isFinite(sum)) expect.fail(`NaN: ${where}`);
-      if (Math.abs(p.x) > ARENA.hx || Math.abs(p.z) > ARENA.hz || p.y < 0 || p.y > 12) expect.fail(`outside: ${where}`);
-      if (blocked(ARENA, p.x, p.y, p.z)) expect.fail(`inside a solid: ${where}`);
+      if (Math.abs(p.x) > w.arena.hx || Math.abs(p.z) > w.arena.hz || p.y < 0 || p.y > 12) expect.fail(`outside: ${where}`);
+      if (blocked(w.arena, p.x, p.y, p.z)) expect.fail(`inside a solid: ${where}`);
       const s = still[i]!;
       if (!p.alive || w.phase !== 'playing' || Math.hypot(p.x - s.x, p.z - s.z) > 1) Object.assign(s, { x: p.x, z: p.z, ticks: 0 });
       else longestStill = Math.max(longestStill, ++s.ticks);

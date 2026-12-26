@@ -3,7 +3,8 @@ import {
   PLAYER_HEIGHT, PROJECTILE_RADIUS, PROJECTILE_SPEED, PROJECTILE_TTL, PROTECT_TICKS, RESPAWN_TICKS, SCORE_LIMIT, SELF_SPLASH,
   SPLASH_MIN, SPLASH_RADIUS, WEAPONS, type WeaponId,
 } from './constants';
-import { ARENA, canSee, playerBox, rayArena, rayBox, type Arena, type Box } from './arena';
+import { canSee, playerBox, rayArena, rayBox, type Arena, type Box } from './arena';
+import { arenaFor } from './maps';
 import { clamp, lerp, rand, viewDir } from './math';
 import { newPlayer, placePlayer, stepPlayer } from './player';
 import type { PlayerInput, PlayerState, Rules, SimEvent, Slot, Vec3, World } from './types';
@@ -18,19 +19,23 @@ export const makeRules = (size: number, teams = false): Rules => {
 };
 export const hostile = (w: { readonly team: readonly number[] }, a: Slot, b: Slot): boolean => w.team[a] !== w.team[b];
 
-export function createWorld(seed: number, rules: Rules = makeRules(2), arena: Arena = ARENA): World {
+export function createWorld(seed: number, rules: Rules = makeRules(2), map = 0): World {
+  const arena = arenaFor(map, rules.size);
   const slots = Array.from({ length: rules.size }, (_, i) => i);
   const w: World = {
-    tick: 0, rng: seed | 0, phase: 'countdown', phaseTicks: COUNTDOWN_TICKS, winner: -1, rules,
+    tick: 0, rng: seed | 0, phase: 'countdown', phaseTicks: COUNTDOWN_TICKS, winner: -1, rules, map, arena, human: slots.map(() => false),
     players: slots.map(newPlayer), team: slots.map((i) => (rules.teams ? i % 2 : i)), scores: [],
     projectiles: [], pickups: arena.pickups.map(() => 0), nextId: 1, history: [],
   };
-  resetMatch(w, [], arena);
+  resetMatch(w, []);
   return w;
 }
 
-/** Starts a fresh match in place, with whoever is present. The tick counter keeps running so network clocks stay valid. */
-export function resetMatch(w: World, events: SimEvent[], arena: Arena = ARENA): void {
+/** Starts a fresh match in place, with whoever is present, on the same level or a new one. The tick counter keeps running so network clocks stay valid. */
+export function resetMatch(w: World, events: SimEvent[], map = w.map): void {
+  const arena = arenaFor(map, w.rules.size);
+  w.map = map;
+  w.arena = arena;
   w.phase = 'countdown';
   w.phaseTicks = COUNTDOWN_TICKS;
   w.winner = -1;
@@ -40,14 +45,14 @@ export function resetMatch(w: World, events: SimEvent[], arena: Arena = ARENA): 
   w.pickups = arena.pickups.map(() => 0);
   w.history = [];
   events.push({ k: 'start' });
-  w.players.forEach((p, s) => { if (p.present) spawn(w, s, events, arena); });
+  w.players.forEach((p, s) => { if (p.present) spawn(w, s, events); });
 }
 
 /** Puts a new player in a slot, dropping whatever was there. They join a running match at once. */
-export function fillSlot(w: World, slot: Slot, events: SimEvent[], arena: Arena = ARENA): void {
+export function fillSlot(w: World, slot: Slot, events: SimEvent[]): void {
   clearSlot(w, slot);
   w.players[slot]!.present = true;
-  if (w.phase === 'countdown' || w.phase === 'playing') spawn(w, slot, events, arena);
+  if (w.phase === 'countdown' || w.phase === 'playing') spawn(w, slot, events);
 }
 export function clearSlot(w: World, slot: Slot): void {
   w.players[slot] = { ...newPlayer(), present: false };
@@ -55,17 +60,18 @@ export function clearSlot(w: World, slot: Slot): void {
 }
 
 /** Swaps the teams of two slots. During play both come back after the usual delay, so switching is no escape. */
-export function swapTeams(w: World, a: Slot, b: Slot, events: SimEvent[], arena: Arena = ARENA): void {
+export function swapTeams(w: World, a: Slot, b: Slot, events: SimEvent[]): void {
   [w.team[a], w.team[b]] = [w.team[b]!, w.team[a]!];
   for (const s of [a, b]) {
     const p = w.players[s]!;
     if (!p.present) continue;
-    if (w.phase === 'countdown') spawn(w, s, events, arena);
+    if (w.phase === 'countdown') spawn(w, s, events);
     else if (w.phase === 'playing' && p.alive) { p.alive = false; p.respawn = RESPAWN_TICKS; p.vx = p.vz = 0; }
   }
 }
 
-function spawn(w: World, slot: Slot, events: SimEvent[], arena: Arena): void {
+function spawn(w: World, slot: Slot, events: SimEvent[]): void {
+  const { arena } = w;
   const others = w.players.filter((q, i) => i !== slot && q.alive);
   const foes = w.players.filter((q, i) => q.alive && hostile(w, i, slot));
   const scored = arena.spawns.map((s) => {
@@ -116,7 +122,7 @@ const falloff = (weapon: WeaponId, dist: number): number => {
 export interface Target { slot: Slot; box: Box }
 export interface Trace { end: Vec3; hit: Slot | -1; dist: number }
 /** Casts every pellet of one hitscan shot. Each stops at the nearest wall or target. */
-export function traceShot(p: PlayerState, rng: { rng: number }, targets: readonly Target[], arena: Arena = ARENA): Trace[] {
+export function traceShot(p: PlayerState, rng: { rng: number }, targets: readonly Target[], arena: Arena): Trace[] {
   const def = WEAPONS[p.weapon];
   const o = eyeOf(p);
   const out: Trace[] = [];
@@ -154,7 +160,7 @@ export function rewound(w: World, slot: Slot, ticks: number): Vec3 {
   return [lerp(a[0], b[0], f), lerp(a[1], b[1], f), lerp(a[2], b[2], f)];
 }
 
-function fire(w: World, slot: Slot, rewind: number, events: SimEvent[], arena: Arena): void {
+function fire(w: World, slot: Slot, rewind: number, events: SimEvent[]): void {
   const p = w.players[slot]!;
   const o = eyeOf(p);
   if (p.weapon === LAUNCHER) {
@@ -168,7 +174,7 @@ function fire(w: World, slot: Slot, rewind: number, events: SimEvent[], arena: A
   }
   const targets: Target[] = [];
   w.players.forEach((q, i) => { if (q.alive && hostile(w, i, slot)) targets.push({ slot: i, box: hitBox(...rewound(w, i, rewind)) }); });
-  const traces = traceShot(p, w, targets, arena);
+  const traces = traceShot(p, w, targets, w.arena);
   events.push({ k: 'shot', p: slot, w: p.weapon, o, ends: traces.map((t) => t.end) });
   for (const { slot: to } of targets) {
     const total = traces.reduce((s, t) => s + (t.hit === to ? WEAPONS[p.weapon].damage * falloff(p.weapon, t.dist) : 0), 0);
@@ -176,7 +182,7 @@ function fire(w: World, slot: Slot, rewind: number, events: SimEvent[], arena: A
   }
 }
 
-function explode(w: World, owner: Slot, at: Vec3, id: number, events: SimEvent[], arena: Arena): void {
+function explode(w: World, owner: Slot, at: Vec3, id: number, events: SimEvent[]): void {
   events.push({ k: 'boom', at, id });
   for (let slot = 0; slot < w.players.length; slot++) {
     const p = w.players[slot]!;
@@ -186,7 +192,7 @@ function explode(w: World, owner: Slot, at: Vec3, id: number, events: SimEvent[]
     const near: Vec3 = [clamp(at[0], b.x0, b.x1), clamp(at[1], b.y0, b.y1), clamp(at[2], b.z0, b.z1)];
     const dist = Math.hypot(near[0] - at[0], near[1] - at[1], near[2] - at[2]);
     if (dist > SPLASH_RADIUS) continue;
-    const exposed = [0.2, PLAYER_HEIGHT / 2, PLAYER_HEIGHT - 0.1].some((h) => canSee(arena, at, [p.x, p.y + h, p.z]));
+    const exposed = [0.2, PLAYER_HEIGHT / 2, PLAYER_HEIGHT - 0.1].some((h) => canSee(w.arena, at, [p.x, p.y + h, p.z]));
     if (!exposed) continue;
     const k = lerp(1, SPLASH_MIN, dist / SPLASH_RADIUS);
     if (p.protect === 0) {
@@ -203,14 +209,14 @@ function explode(w: World, owner: Slot, at: Vec3, id: number, events: SimEvent[]
   }
 }
 
-function stepProjectiles(w: World, events: SimEvent[], arena: Arena): void {
+function stepProjectiles(w: World, events: SimEvent[]): void {
   const live = w.projectiles;
   w.projectiles = [];
   const step = PROJECTILE_SPEED * DT;
   for (const q of live) {
     const o: Vec3 = [q.x, q.y, q.z];
     const d: Vec3 = [q.vx / PROJECTILE_SPEED, q.vy / PROJECTILE_SPEED, q.vz / PROJECTILE_SPEED];
-    let t = rayArena(arena, o, d, step + PROJECTILE_RADIUS) - PROJECTILE_RADIUS;
+    let t = rayArena(w.arena, o, d, step + PROJECTILE_RADIUS) - PROJECTILE_RADIUS;
     for (let i = 0; i < w.players.length; i++) {
       const foe = w.players[i]!;
       if (!foe.alive || !hostile(w, i, q.owner)) continue;
@@ -222,7 +228,7 @@ function stepProjectiles(w: World, events: SimEvent[], arena: Arena): void {
     q.x += d[0] * go;
     q.y += d[1] * go;
     q.z += d[2] * go;
-    if (t < step - 1e-9 || --q.ttl <= 0) explode(w, q.owner, [q.x, q.y, q.z], q.id, events, arena);
+    if (t < step - 1e-9 || --q.ttl <= 0) explode(w, q.owner, [q.x, q.y, q.z], q.id, events);
     else if (w.phase === 'playing') w.projectiles.push(q);
   }
   if (w.phase === 'over') w.projectiles = [];
@@ -231,8 +237,8 @@ function stepProjectiles(w: World, events: SimEvent[], arena: Arena): void {
 /** Every slot once, starting from a different one each tick so that nobody always goes first. */
 const order = (w: World): Slot[] => w.players.map((_, i) => (i + w.tick) % w.players.length);
 
-function stepPickups(w: World, events: SimEvent[], arena: Arena): void {
-  arena.pickups.forEach((spot, i) => {
+function stepPickups(w: World, events: SimEvent[]): void {
+  w.arena.pickups.forEach((spot, i) => {
     if (w.pickups[i]! > 0) { w.pickups[i]!--; return; }
     for (const slot of order(w)) {
       const p = w.players[slot]!;
@@ -255,7 +261,7 @@ function stepPickups(w: World, events: SimEvent[], arena: Arena): void {
  * Advances the world one tick and returns what happened.
  * `rewind[s]` is how many ticks behind the present slot s was seeing the others when it acted.
  */
-export function stepWorld(w: World, inputs: readonly PlayerInput[], rewind: readonly number[] = [], arena: Arena = ARENA): SimEvent[] {
+export function stepWorld(w: World, inputs: readonly PlayerInput[], rewind: readonly number[] = []): SimEvent[] {
   const events: SimEvent[] = [];
   w.tick++;
   if (w.phase === 'countdown') {
@@ -267,12 +273,12 @@ export function stepWorld(w: World, inputs: readonly PlayerInput[], rewind: read
       const p = w.players[s]!;
       if (!p.present) continue;
       if (p.alive) {
-        if (stepPlayer(p, inputs[s]!, arena)) fired.push(s);
-      } else if (--p.respawn <= 0) spawn(w, s, events, arena);
+        if (stepPlayer(p, inputs[s]!, w.arena)) fired.push(s);
+      } else if (--p.respawn <= 0) spawn(w, s, events);
     }
-    for (const s of fired) if (w.phase === 'playing') fire(w, s, rewind[s] ?? 0, events, arena);
-    stepProjectiles(w, events, arena);
-    if (w.phase === 'playing') stepPickups(w, events, arena);
+    for (const s of fired) if (w.phase === 'playing') fire(w, s, rewind[s] ?? 0, events);
+    stepProjectiles(w, events);
+    if (w.phase === 'playing') stepPickups(w, events);
   }
   w.history[w.tick % HISTORY] = { tick: w.tick, pos: w.players.map((p) => [p.x, p.y, p.z]) };
   return events;

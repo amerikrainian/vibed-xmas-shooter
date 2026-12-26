@@ -43,6 +43,8 @@ The game shows the controls for whichever input was used last. Aim assist applie
 | 5 to 6 | 20 | 30 |
 | 7 to 8 | 20 | 40 |
 
+Every match takes place on a new level. More than two players get a generated building of rooms, hallways and open yards, joined by narrow and wide doorways and windows to shoot through. It grows with the number of players. Two players get either a small building or the original arena.
+
 Each of the eight places has its own character, and players without a name go by it. In team matches, teammates have a name above them and a blue ring, and enemies a red ring. Teammates cannot hurt each other. "Switch team" in the menu trades places with a bot or an empty place on the other side. Your name is in the settings.
 
 ## 2. Playing online
@@ -78,7 +80,7 @@ With `npm run dev` running and the game open in a browser tab, the development s
 
 Example: `curl -d "KeyW:500" http://localhost:5173/dev/key`
 
-Adding `?debug` to the address of a production build loads the same hook as `window.__arena`, which the browser tests use.
+Adding `?debug` to the address of a production build loads the same hook as `window.__arena`, which the browser tests use. With it, `&map=7` plays on that level every time; 0 is the original arena and 1 to 999 are generated.
 
 ### 3.2 Assets
 
@@ -88,7 +90,7 @@ Adding `?debug` to the address of a production build loads the same hook as `win
 
 | Folder | Responsibility |
 | --- | --- |
-| `src/sim` | The whole game as a deterministic 60 Hz simulation: arena, movement, weapons, match rules, navigation, bots. No browser, three.js or network code; runs in Node |
+| `src/sim` | The whole game as a deterministic 60 Hz simulation: arena, level generator, movement, weapons, match rules, navigation, bots. No browser, three.js or network code; runs in Node |
 | `src/net` | Host and client sessions, message validation, and the `Transport` interface with PeerJS and in-memory versions |
 | `src/input` | Mouse, keyboard and touch, turned into one `PlayerInput`; touch aim assist |
 | `src/render` | three.js scene, characters, effects, quality presets |

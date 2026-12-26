@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process';
 const models = {
   'mini-characters': ['character-soldier', 'character-worker', 'character-alien', 'character-knight', 'character-male-b', 'character-male-c', 'character-female-b', 'character-male-d'],
   'blaster-kit': ['blaster-d', 'blaster-n', 'blaster-q', 'crate-small', 'grenade-a'],
-  'holiday-kit': ['cabin-wall', 'cabin-window-a', 'cabin-wall-low', 'floor-wood-snow', 'floor-stone', 'tree-decorated-snow', 'tree-snow-a', 'tree-snow-b',
+  'holiday-kit': ['cabin-doorway', 'cabin-doorway-left', 'cabin-doorway-right', 'cabin-wall-wreath', 'bench', 'cabin-wall', 'cabin-window-a', 'cabin-wall-low', 'floor-wood-snow', 'floor-stone', 'tree-decorated-snow', 'tree-snow-a', 'tree-snow-b',
     'rocks-large', 'snowman-hat', 'present-a-cube', 'present-b-cube', 'lantern', 'lights-colored', 'gingerbread-man', 'snow-pile', 'nutcracker'],
 };
 const sounds = {

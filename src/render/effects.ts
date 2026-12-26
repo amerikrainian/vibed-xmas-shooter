@@ -1,6 +1,7 @@
 import {
   AdditiveBlending, BoxGeometry, BufferAttribute, BufferGeometry, Color, DynamicDrawUsage, Group, Mesh, MeshBasicMaterial, NormalBlending, Points, PointsMaterial, SphereGeometry, Vector3,
 } from 'three';
+import { underRoof, type Arena } from '../sim/arena';
 import type { Vec3 } from '../sim/types';
 
 const MAX = 700;
@@ -22,6 +23,8 @@ export class Effects {
   private readonly snow: Points;
   private readonly flake = new Float32Array(FLAKES * 3);
   private readonly tmp = new Color();
+  /** The level, for keeping snow outdoors. */
+  arena: Arena | null = null;
 
   constructor() {
     this.pos.fill(-1000);
@@ -87,7 +90,7 @@ export class Effects {
     this.burst(at, 24, 0x555a66, 5, 1.1);
   }
 
-  update(dt: number): void {
+  update(dt: number, eye: Vector3): void {
     for (let i = 0; i < MAX; i++) {
       if (this.life[i]! <= 0) continue;
       this.life[i]! -= dt;
@@ -120,6 +123,12 @@ export class Effects {
       this.flake[y]! -= dt * (0.9 + (i % 7) * 0.12);
       this.flake[i * 3]! += Math.sin(i + this.flake[y]!) * dt * 0.3;
       if (this.flake[y]! < 0) this.flake[y] = 14;
+      // Snow falls in a box around the camera, so large levels need no more of it.
+      const x = i * 3;
+      const z = x + 2;
+      if (this.flake[x]! < eye.x - 28) this.flake[x]! += 56; else if (this.flake[x]! > eye.x + 28) this.flake[x]! -= 56;
+      if (this.flake[z]! < eye.z - 22) this.flake[z]! += 44; else if (this.flake[z]! > eye.z + 22) this.flake[z]! -= 44;
+      if (this.flake[y]! < 3.4 && this.arena && underRoof(this.arena, this.flake[x]!, this.flake[z]!)) this.flake[y] = 14;
     }
     this.snow.geometry.getAttribute('position').needsUpdate = true;
   }

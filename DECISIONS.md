@@ -4,7 +4,7 @@
 
 1. The world is plain data and `stepWorld(world, inputs, rewind)` is the only thing that changes it. `src/sim` type-checks without the DOM library (`tsconfig.sim.json`), and ESLint forbids it from importing anything outside itself or using clocks and `Math.random`.
 2. Movement and trigger logic live in `stepPlayer`, which both the host and the client's prediction call. That is what keeps prediction exact.
-3. The arena is made of axis-aligned boxes only, including the stairs (step-up of 0.45 m). It is symmetric under a half turn about the centre. A one-metre cell index keeps collision queries cheap.
+3. The hand-made arena, like every level, is made of axis-aligned boxes only, including the stairs (step-up of 0.45 m). It is symmetric under a half turn about the centre. A one-metre cell index keeps collision queries cheap.
 4. Players do not collide with each other. In a peer-to-peer game that would make prediction of the local player depend on the other player's uncertain position.
 5. A self-kill scores for the other side. With several other sides there is no fair receiver, so it costs a point instead.
 6. No headshots. The characters have oversized heads, and touch players would be at a disadvantage.
@@ -13,7 +13,11 @@
 9. Bots navigate a grid derived from the arena geometry using the same walking rules as the players, so changing the arena needs no waypoint work.
 10. Scores belong to teams, and without teams every slot is a team of its own. The rules therefore have no separate cases for the two modes.
 11. Slots never move. Switching teams swaps the team numbers of two slots, so clients, bots and connections keep their slot for the whole session. It costs a respawn, so it cannot be used to escape.
-12. Bots look at their target every tick and at everyone else six times a second. Eight bots and the simulation take about 0.05 ms per tick on a desktop.
+12. Bots look at their target every tick and at everyone else six times a second. Eight bots and the simulation take about 0.15 ms per tick on a desktop, in the largest building.
+13. Levels are generated from two small numbers, the map and the match size, which travel in every snapshot. Host and clients build the same level themselves, so no geometry is sent. The generator therefore only uses arithmetic that every browser rounds alike.
+14. The generator splits a rectangle into rooms and hallways, joins them with a random spanning tree of doorways so that everything can be reached, and adds more doorways and windows so that there are ways round. Furniture may not block a doorway, a platform's steps, or cut a room in two.
+15. three-pathfinding was considered and not used. It searches a navigation mesh that has to be made beforehand, which generated levels do not have. The game's own grid is built from the same collision code that players move with, so it suits any level.
+16. Bots look for one enemy at a time and choose a person over a bot 70% of the time. They learn roughly where that enemy is every four seconds, so they converge without following a player through walls.
 
 ## 2. Assets
 

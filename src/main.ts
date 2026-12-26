@@ -7,6 +7,7 @@ import { HostMatch } from './net/host';
 import { Dialler, NetError, createRoom, randomCode, validRoom, type NetErrorCode, type Room } from './net/peer';
 import { nameOf, type EndReason, type Seat, type SessionStatus, type View } from './net/session';
 import { makeRules } from './sim/world';
+import { MAX_MAP } from './sim/mapgen';
 import type { Rules } from './sim/types';
 import { Assets } from './render/assets';
 import { QualityGovernor } from './render/quality';
@@ -130,8 +131,10 @@ function run(renderer: Renderer): void {
   }
 
   // --- starting matches ---
+  const asked = new URLSearchParams(location.search);
+  const forcedMap = asked.has('debug') && asked.has('map') ? { map: Math.min(MAX_MAP, Math.max(0, Math.floor(Number(asked.get('map'))) || 0)) } : {};
   const newMatch = (rules: Rules, online: boolean, fill: boolean): HostMatch =>
-    new HostMatch({ seed: (Math.random() * 2 ** 31) | 0, rules, online, name: settings.name, bot: fill ? settings.difficulty : null, makeToken: () => randomCode(24) });
+    new HostMatch({ seed: (Math.random() * 2 ** 31) | 0, rules, online, name: settings.name, ...forcedMap, bot: fill ? settings.difficulty : null, makeToken: () => randomCode(24) });
   function startBot(): void {
     overShown = false;
     roster = [];

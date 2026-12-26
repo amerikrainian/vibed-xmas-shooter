@@ -17,7 +17,7 @@ export function clientBrain(client: ClientMatch, level: Difficulty, seed: number
     const v = client.view(1);
     if (!v) return neutralInput();
     if (bot?.slot !== v.slot) bot = new Bot(v.slot, level, seed);
-    Object.assign(shown, { phase: v.phase, players: v.players, team: [...v.team], pickups: [...v.pickups] });
+    Object.assign(shown, { phase: v.phase, players: v.players, team: [...v.team], map: v.map, arena: v.arena, pickups: [...v.pickups] });
     return bot.think(shown);
   };
 }
@@ -70,7 +70,7 @@ export class Rig {
   constructor(conditions = BAD_LINK, seed = 1, bot: Difficulty | null = null) {
     this.net = new LoopbackNetwork(conditions, seed);
     this.net.now = 1000;
-    this.host = new HostMatch({ seed, bot, online: true, makeToken: () => 'abc123' });
+    this.host = new HostMatch({ seed, bot, online: true, map: 0, makeToken: () => 'abc123' });
     const [h, c] = this.net.pair();
     this.link = c;
     this.host.accept(h);

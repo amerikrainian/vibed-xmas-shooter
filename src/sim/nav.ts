@@ -1,5 +1,5 @@
-import { STEP_HEIGHT } from './constants';
-import { ARENA, blocked, supportBelow, type Arena } from './arena';
+import { PLAYER_HEIGHT, STEP_HEIGHT } from './constants';
+import { blocked, solidsNear, supportBelow, type Arena } from './arena';
 
 export interface NavNode { x: number; y: number; z: number; links: { to: number; cost: number }[] }
 export interface Nav { nodes: NavNode[]; nearest(x: number, y: number, z: number): number; path(from: number, to: number): number[] }
@@ -29,7 +29,7 @@ export function buildNav(arena: Arena): Nav {
     for (let k = 0; k < nz; k++) {
       const x = i - arena.hx + 0.5;
       const z = k - arena.hz + 0.5;
-      const heights = new Set([0, ...arena.solids.filter((s) => x > s.x0 && x < s.x1 && z > s.z0 && z < s.z1).map((s) => s.y1)]);
+      const heights = new Set([0, ...solidsNear(arena, x, z).filter((s) => x > s.x0 && x < s.x1 && z > s.z0 && z < s.z1).map((s) => s.y1)]);
       const ids: number[] = [];
       for (const h of heights) {
         // On stairs the footprint also rests on the next step up, so settle to the highest one it touches.
@@ -41,6 +41,8 @@ export function buildNav(arena: Arena): Nav {
       }
       cells.set(key(i, k), ids);
     }
+  // Between two cells with nothing near the ground there is nothing to check, and that is most of them.
+  const open = arena.cells.map((l) => l.every((s) => s.y0 >= PLAYER_HEIGHT));
   for (let i = 0; i < nx; i++)
     for (let k = 0; k < nz; k++)
       for (const from of cells.get(key(i, k))!)
@@ -48,10 +50,21 @@ export function buildNav(arena: Arena): Nav {
           for (const to of cells.get(key(i + di, k + dk)) ?? []) {
             const a = nodes[from]!;
             const b = nodes[to]!;
-            const y = walk(arena, a.x, a.y, a.z, b.x, b.z, 3.5);
+            const easy = a.y === 0 && b.y === 0 && open[k * nx + i]! && open[(k + dk) * nx + i + di]!;
+            const y = easy ? 0 : walk(arena, a.x, a.y, a.z, b.x, b.z, 3.5);
             if (y === null || Math.abs(y - b.y) > 0.01) continue;
             a.links.push({ to, cost: Math.hypot(di, dk) + (a.y - b.y > 1 ? 1.5 : 0) });
           }
+
+  // Roofs and other places that cannot be walked to would only mislead: leave them unlinked.
+  if (arena.rooms.length > 0) {
+    const reached = new Uint8Array(nodes.length);
+    const s = arena.spawns[0]!;
+    const todo = [cells.get(key(Math.floor(s.x + arena.hx), Math.floor(s.z + arena.hz)))!.find((n) => nodes[n]!.y === s.y)!];
+    reached[todo[0]!] = 1;
+    while (todo.length > 0) for (const l of nodes[todo.pop()!]!.links) if (reached[l.to] === 0) { reached[l.to] = 1; todo.push(l.to); }
+    nodes.forEach((n, i) => { if (reached[i] === 0) n.links = []; });
+  }
 
   // Linked nodes by cell. Bots ask for the nearest one constantly, so only the cells around the point are searched.
   const grid: number[][] = Array.from({ length: nx * nz }, (_, c) => cells.get(key(Math.floor(c / nz), c % nz))!.filter((id) => nodes[id]!.links.length > 0));
@@ -76,9 +89,11 @@ export function buildNav(arena: Arena): Nav {
     return best;
   };
 
+  const cost = new Float64Array(nodes.length);
+  const prev = new Int32Array(nodes.length);
   const path = (from: number, to: number): number[] => {
-    const cost = new Float64Array(nodes.length).fill(Infinity);
-    const prev = new Int32Array(nodes.length).fill(-1);
+    cost.fill(Infinity);
+    prev.fill(-1);
     const goal = nodes[to]!;
     const h = (i: number): number => Math.hypot(nodes[i]!.x - goal.x, nodes[i]!.z - goal.z);
     const heap: [number, number][] = [[h(from), from]];
@@ -123,5 +138,9 @@ export function buildNav(arena: Arena): Nav {
   return { nodes, nearest, path };
 }
 
-let cached: Nav | null = null;
-export const arenaNav = (): Nav => (cached ??= buildNav(ARENA));
+const cached = new WeakMap<Arena, Nav>();
+export function navFor(arena: Arena): Nav {
+  let n = cached.get(arena);
+  if (!n) cached.set(arena, n = buildNav(arena));
+  return n;
+}

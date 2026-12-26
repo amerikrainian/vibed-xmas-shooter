@@ -1,7 +1,7 @@
 import { LAUNCHER, MAX_HP, PROJECTILE_SPEED, WEAPONS, secs, type WeaponId } from './constants';
-import { ARENA, canSee, type Arena } from './arena';
+import { canSee, type Arena } from './arena';
 import { anglesTo, clamp, rand, wrapAngle } from './math';
-import { arenaNav, walk, type Nav } from './nav';
+import { navFor, walk, type Nav } from './nav';
 import { neutralInput, newPlayer } from './player';
 import type { PlayerInput, PlayerState, Slot, Vec3, World } from './types';
 import { eyeOf, hostile } from './world';
@@ -14,12 +14,19 @@ const SKILL: Record<Difficulty, Skill> = {
   hard: { react: secs(0.18), error: 0.02, turn: 0.17, trigger: 0.05, burst: 90, rest: 8, strafe: 1, launcher: true },
 };
 
+/** How often a bot goes after a person rather than another bot, when it has the choice. */
+export const HUMAN_BIAS = 0.7;
+const QUARRY_TICKS = secs(12);
+/** A bot learns this often roughly where its quarry is. In between it may arrive to find them gone. */
+const TRACK_TICKS = secs(4);
+
 const NOBODY: Readonly<PlayerState> = { ...newPlayer(), present: false, x: 1000 };
 
 /** Reads the world like a player would, hunts one enemy at a time, and answers with a PlayerInput. Never writes to the world. */
 export class Bot {
   private readonly rnd: { rng: number };
-  private readonly nav: Nav;
+  private arena!: Arena;
+  private nav!: Nav;
   private path: number[] = [];
   private pathAge = 0;
   private goal = -1;
@@ -36,13 +43,22 @@ export class Bot {
   /** The enemy being hunted, or -1. */
   private target: Slot = -1;
   private rescan = 0;
+  /** The enemy to go looking for while none is in sight, and how long to keep at it. */
+  private quarry: Slot = -1;
+  private quarryTicks = 0;
+  private afterPeople = false;
+  private roamTicks = 0;
 
-  constructor(readonly slot: Slot, readonly difficulty: Difficulty, seed: number, private readonly arena: Arena = ARENA) {
-    this.rnd = { rng: seed | 0 };
-    this.nav = arenaNav();
-  }
+  constructor(readonly slot: Slot, readonly difficulty: Difficulty, seed: number) { this.rnd = { rng: seed | 0 }; }
 
   think(w: World): PlayerInput {
+    if (w.arena !== this.arena) {
+      this.arena = w.arena;
+      this.nav = navFor(w.arena);
+      this.path = [];
+      this.roam = this.quarry = -1;
+      this.lastSeen = null;
+    }
     const me = w.players[this.slot]!;
     const skill = SKILL[this.difficulty];
     const input = neutralInput(me.yaw, me.pitch, this.weapon);
@@ -138,19 +154,37 @@ export class Bot {
     const now = w.players[this.target];
     const valid = now?.alive === true && hostile(w, this.target, this.slot);
     let visible = valid && sees(now);
-    if (--this.rescan > 0 && valid) return visible;
+    if (--this.rescan > 0) return visible;
     this.rescan = 10;
+    this.chooseQuarry(w);
     let best = this.target;
     // Someone else has to be clearly closer to be worth turning for.
     let bd = visible ? Math.hypot(now!.x - me.x, now!.y - me.y, now!.z - me.z) - 4 : Infinity;
     w.players.forEach((p, i) => {
       if (i === this.target || !p.alive || !hostile(w, i, this.slot)) return;
       const d = Math.hypot(p.x - me.x, p.y - me.y, p.z - me.z);
-      if (d < bd && sees(p)) { bd = d; best = i; visible = true; }
+      if (d * (i === this.quarry ? 0.5 : 1) < bd && sees(p)) { bd = d * (i === this.quarry ? 0.5 : 1); best = i; visible = true; }
     });
     if (best !== this.target) { this.target = best; this.seen = 0; } else if (!valid) this.target = -1;
     return visible;
   }
+
+  /** The choice between people and bots holds for a while, so that a death does not send every hunter elsewhere. */
+  private chooseQuarry(w: World): void {
+    this.quarryTicks -= 10;
+    const over = this.quarryTicks <= 0;
+    if (over) { this.quarryTicks = QUARRY_TICKS; this.afterPeople = rand(this.rnd) < HUMAN_BIAS; }
+    const people: Slot[] = [];
+    const bots: Slot[] = [];
+    w.players.forEach((p, i) => { if (p.alive && hostile(w, i, this.slot)) (w.human[i] ? people : bots).push(i); });
+    const [first, second] = this.afterPeople ? [people, bots] : [bots, people];
+    const from = first.length > 0 ? first : second;
+    if (!over && from.includes(this.quarry)) return;
+    this.quarry = from[Math.floor(rand(this.rnd) * from.length)] ?? -1;
+    this.roamTicks = 0;
+  }
+  /** Who this bot is after, for tests. */
+  get hunting(): Slot { return this.quarry; }
 
   /** Steers away from anyone standing in the same spot, so that groups do not walk inside each other. */
   private spread(w: World, me: PlayerState, dir: [number, number] | null): [number, number] | null {
@@ -207,9 +241,13 @@ export class Bot {
       if (visible || Math.hypot(this.lastSeen[0] - me.x, this.lastSeen[2] - me.z) > 1.5) return { node: n, pickup: false };
       this.lastSeen = null;
     }
-    // Nothing known: patrol pickups, since that is where the opponent is likely to go.
+    // Nobody in sight: head for where the quarry was when last heard of, or patrol if there is none.
     const here = this.roam >= 0 ? this.nav.nodes[this.roam]! : null;
-    if (!here || Math.hypot(here.x - me.x, here.z - me.z) < 1.2) {
+    const arrived = !here || Math.hypot(here.x - me.x, here.z - me.z) < 1.2;
+    const prey = w.players[this.quarry];
+    if (prey?.alive) {
+      if (--this.roamTicks <= 0 || this.roam < 0 || (arrived && this.roamTicks < TRACK_TICKS - 30)) { this.roam = this.nav.nearest(prey.x, prey.y, prey.z); this.roamTicks = TRACK_TICKS; }
+    } else if (arrived) {
       const spots = me.hp < MAX_HP ? this.arena.pickups : [...this.arena.pickups, ...this.arena.spawns];
       const s = spots[Math.floor(rand(this.rnd) * spots.length)]!;
       this.roam = this.nav.nearest(s.x, s.y, s.z);

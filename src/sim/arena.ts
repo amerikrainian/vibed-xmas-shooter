@@ -4,12 +4,36 @@ import type { Vec3 } from './types';
 /** Index margin: every solid a player box centred in a one-metre cell could touch. */
 const CELL_PAD = PLAYER_HALF + 0.05;
 
-export type SolidKind = 'balcony' | 'slab' | 'pillar' | 'stair' | 'rock' | 'lowwall' | 'present' | 'snowman' | 'tree';
+export type SolidKind = 'balcony' | 'slab' | 'pillar' | 'stair' | 'rock' | 'lowwall' | 'present' | 'snowman' | 'tree'
+  | 'wall' | 'doorway' | 'archway' | 'roof' | 'platform' | 'bench';
 export interface Box { x0: number; y0: number; z0: number; x1: number; y1: number; z1: number }
 export interface Solid extends Box { kind: SolidKind }
 export interface PickupSpot { kind: 'health' | 'ammo'; x: number; y: number; z: number }
 export interface SpawnSpot { x: number; y: number; z: number; yaw: number }
-export interface Arena { hx: number; hz: number; solids: Solid[]; cells: Solid[][]; pickups: PickupSpot[]; spawns: SpawnSpot[] }
+export interface RoomArea { kind: 'room' | 'hall' | 'yard'; x0: number; x1: number; z0: number; z1: number }
+export interface Arena {
+  hx: number;
+  hz: number;
+  solids: Solid[];
+  /** By one-metre cell, row by row along x: the solids that anything in the cell could touch. */
+  cells: Solid[][];
+  pickups: PickupSpot[];
+  spawns: SpawnSpot[];
+  /** Generated levels only: the floor plan, and which cells (x * depth + z) have a roof. */
+  rooms: RoomArea[];
+  roofed: Uint8Array;
+}
+/** Adds the cell index to a finished layout. */
+export function finishArena(a: Omit<Arena, 'cells'>): Arena {
+  const nx = a.hx * 2;
+  const nz = a.hz * 2;
+  const cells: Solid[][] = Array.from({ length: nx * nz }, () => []);
+  const at = (v: number, n: number): number => Math.min(n - 1, Math.max(0, Math.floor(v)));
+  for (const s of a.solids)
+    for (let k = at(s.z0 - CELL_PAD + a.hz, nz); k <= at(s.z1 + CELL_PAD + a.hz, nz); k++)
+      for (let i = at(s.x0 - CELL_PAD + a.hx, nx); i <= at(s.x1 + CELL_PAD + a.hx, nx); i++) cells[k * nx + i]!.push(s);
+  return { ...a, cells };
+}
 
 const UPPER = 3;
 const STEPS = 8;
@@ -64,16 +88,10 @@ function build(): Arena {
   }
   const hx = 20;
   const hz = 14;
-  const cells: Solid[][] = [];
-  for (let k = 0; k < hz * 2; k++)
-    for (let i = 0; i < hx * 2; i++) {
-      const x = i - hx;
-      const z = k - hz;
-      cells.push(solids.filter((s) => s.x1 > x - CELL_PAD && s.x0 < x + 1 + CELL_PAD && s.z1 > z - CELL_PAD && s.z0 < z + 1 + CELL_PAD));
-    }
-  return { hx, hz, solids, cells, pickups, spawns };
+  return finishArena({ hx, hz, solids, pickups, spawns, rooms: [], roofed: new Uint8Array(hx * hz * 4) });
 }
 
+/** The hand-made level, map 0. */
 export const ARENA: Arena = build();
 
 const EPS = 1e-6;
@@ -89,6 +107,8 @@ export const solidsNear = (arena: Arena, x: number, z: number): readonly Solid[]
   const k = Math.min(arena.hz * 2 - 1, Math.max(0, Math.floor(z + arena.hz)));
   return arena.cells[k * arena.hx * 2 + i]!;
 };
+
+export const underRoof = (arena: Arena, x: number, z: number): boolean => arena.roofed[Math.floor(x + arena.hx) * arena.hz * 2 + Math.floor(z + arena.hz)] === 1;
 
 export const blocked = (arena: Arena, x: number, y: number, z: number): boolean => {
   const near = solidsNear(arena, x, z);
@@ -132,11 +152,28 @@ export function rayBox(o: Vec3, d: Vec3, b: Box): number {
 /** Distance to the first solid, the floor, or the arena boundary. Always finite inside the arena. */
 export function rayArena(arena: Arena, o: Vec3, d: Vec3, max = 100): number {
   let t = max;
-  for (const s of arena.solids) t = Math.min(t, rayBox(o, d, s));
   if (d[1] < 0) t = Math.min(t, Math.max(0, -o[1] / d[1]));
   if (d[0] !== 0) t = Math.min(t, Math.max(0, ((d[0] > 0 ? arena.hx : -arena.hx) - o[0]) / d[0]));
   if (d[2] !== 0) t = Math.min(t, Math.max(0, ((d[2] > 0 ? arena.hz : -arena.hz) - o[2]) / d[2]));
-  return t;
+  // Walk the cells along the ray and stop at the first one that ends beyond the nearest hit.
+  const nx = arena.hx * 2;
+  const nz = arena.hz * 2;
+  const x = o[0] + arena.hx;
+  const z = o[2] + arena.hz;
+  let i = Math.min(nx - 1, Math.max(0, Math.floor(x)));
+  let k = Math.min(nz - 1, Math.max(0, Math.floor(z)));
+  const si = d[0] > 0 ? 1 : -1;
+  const sk = d[2] > 0 ? 1 : -1;
+  const di = d[0] === 0 ? Infinity : Math.abs(1 / d[0]);
+  const dk = d[2] === 0 ? Infinity : Math.abs(1 / d[2]);
+  let ti = d[0] === 0 ? Infinity : (i + (si > 0 ? 1 : 0) - x) / d[0];
+  let tk = d[2] === 0 ? Infinity : (k + (sk > 0 ? 1 : 0) - z) / d[2];
+  for (;;) {
+    for (const s of arena.cells[k * nx + i]!) { const h = rayBox(o, d, s); if (h < t) t = h; }
+    const end = ti < tk ? ti : tk;
+    if (t <= end) return t;
+    if (ti < tk) { i += si; ti += di; if (i < 0 || i >= nx) return t; } else { k += sk; tk += dk; if (k < 0 || k >= nz) return t; }
+  }
 }
 
 export function canSee(arena: Arena, a: Vec3, b: Vec3): boolean {

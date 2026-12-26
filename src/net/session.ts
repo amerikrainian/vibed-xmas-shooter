@@ -1,3 +1,4 @@
+import type { Arena } from '../sim/arena';
 import type { Phase, PlayerInput, PlayerState, Rules, SimEvent, Slot, Team } from '../sim/types';
 
 /** How long a player may be gone before their place is given up. */
@@ -41,6 +42,8 @@ export interface View {
   team: readonly Team[];
   scores: readonly number[];
   rules: Rules;
+  map: number;
+  arena: Arena;
   projectiles: { id: number; owner: Slot; x: number; y: number; z: number; vx: number; vy: number; vz: number }[];
   pickups: readonly number[];
   phase: Phase;

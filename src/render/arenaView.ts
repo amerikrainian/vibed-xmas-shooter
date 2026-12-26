@@ -3,16 +3,23 @@ import {
   SRGBColorSpace, Vector3, type BufferGeometry, type MeshStandardMaterial,
 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { ARENA, type Box, type Solid } from '../sim/arena';
+import type { Arena, Box, Solid } from '../sim/arena';
+import { WALL_HEIGHT } from '../sim/mapgen';
 import type { Assets, ModelName } from './assets';
 
 const UP = new Vector3(0, 1, 0);
 
+/** Pieces are merged by squares this large, so that parts of a big level that are out of view cost nothing. */
+const CHUNK = 21;
+interface Piece { g: BufferGeometry; x: number; z: number }
+const materials: { map: MeshLambertMaterial | null; plain: MeshLambertMaterial; planks: MeshLambertMaterial | null; snow: MeshLambertMaterial | null } = {
+  map: null, plain: new MeshLambertMaterial({ vertexColors: true }), planks: null, snow: null,
+};
+
 /** Collects static pieces and turns them into a handful of merged meshes. */
 class Builder {
-  private readonly kit: BufferGeometry[] = [];
-  private readonly plain: BufferGeometry[] = [];
-  private map: MeshLambertMaterial | null = null;
+  private readonly kit: Piece[] = [];
+  private readonly plain: Piece[] = [];
   constructor(private readonly assets: Assets) {}
 
   box(b: Box, color: number): void {
@@ -22,13 +29,13 @@ class Builder {
     const n = g.getAttribute('position').count;
     g.setAttribute('color', new Float32BufferAttribute(Array.from({ length: n }, () => [c.r, c.g, c.b]).flat(), 3));
     g.deleteAttribute('uv');
-    this.plain.push(g);
+    this.plain.push({ g, x: (b.x0 + b.x1) / 2, z: (b.z0 + b.z1) / 2 });
   }
 
   private geometry(name: ModelName): BufferGeometry | null {
     const m = this.assets.geometry(name);
     if (!m) return null;
-    this.map ??= new MeshLambertMaterial({ map: (m.material as MeshStandardMaterial).map });
+    materials.map ??= new MeshLambertMaterial({ map: (m.material as MeshStandardMaterial).map });
     return m.geometry;
   }
 
@@ -40,7 +47,7 @@ class Builder {
     const b = g.boundingBox!;
     g.translate(-(b.min.x + b.max.x) / 2, -b.min.y, -(b.min.z + b.max.z) / 2);
     const s = typeof scale === 'number' ? new Vector3(scale, scale, scale) : scale;
-    this.kit.push(g.applyMatrix4(new Matrix4().compose(new Vector3(x, y, z), new Quaternion().setFromAxisAngle(UP, yaw), s)));
+    this.kit.push({ g: g.applyMatrix4(new Matrix4().compose(new Vector3(x, y, z), new Quaternion().setFromAxisAngle(UP, yaw), s)), x, z });
     return true;
   }
 
@@ -53,18 +60,31 @@ class Builder {
     const m = g.boundingBox!;
     g.translate(-m.min.x, -m.min.y, -m.min.z);
     g.scale((b.x1 - b.x0) / (m.max.x - m.min.x), (b.y1 - b.y0) / (m.max.y - m.min.y), (b.z1 - b.z0) / (m.max.z - m.min.z));
-    this.kit.push(g.translate(b.x0, b.y0, b.z0));
+    this.kit.push({ g: g.translate(b.x0, b.y0, b.z0), x: (b.x0 + b.x1) / 2, z: (b.z0 + b.z1) / 2 });
     return true;
   }
 
   build(): Mesh[] {
     const out: Mesh[] = [];
-    if (this.kit.length > 0 && this.map) out.push(new Mesh(mergeGeometries(this.kit), this.map));
-    if (this.plain.length > 0) out.push(new Mesh(mergeGeometries(this.plain), new MeshLambertMaterial({ vertexColors: true })));
+    for (const [pieces, material] of [[this.kit, materials.map], [this.plain, materials.plain]] as const) {
+      if (!material) continue;
+      const chunks = new Map<string, BufferGeometry[]>();
+      for (const { g, x, z } of pieces) {
+        const key = `${Math.floor(x / CHUNK + 0.5)},${Math.floor(z / CHUNK + 0.5)}`;
+        const l = chunks.get(key);
+        if (l) l.push(g); else chunks.set(key, [g]);
+      }
+      for (const l of chunks.values()) {
+        out.push(own(new Mesh(mergeGeometries(l), material)));
+        for (const g of l) g.dispose();
+      }
+    }
     for (const m of out) { m.castShadow = true; m.receiveShadow = true; m.matrixAutoUpdate = false; }
     return out;
   }
 }
+/** Marks geometry that belongs to one level and goes with it. */
+const own = <T extends Mesh>(m: T): T => { m.userData['own'] = true; return m; };
 
 /** Splits the longer side of a box into pieces of roughly `size`. */
 function* slices(b: Box, size: number): Generator<{ part: Box; alongZ: boolean; i: number }> {
@@ -119,8 +139,74 @@ function dress(b: Builder, s: Solid, i: number): void {
       if (!b.fit(i % 4 < 2 ? 'present-a-cube' : 'present-b-cube', { ...s, y1: s.y0 + (s.y1 - s.y0) * (i % 4 < 2 ? 1.36 : 1.12) })) core(0x2f7d5b);
       return;
     case 'snowman': if (!b.put('snowman-hat', (s.x0 + s.x1) / 2, 0, (s.z0 + s.z1) / 2, 1.8, s.x0 > 0 ? -2.4 : 0.7)) core(0xffffff); return;
+    case 'wall': {
+      const long = Math.max(s.x1 - s.x0, s.z1 - s.z0);
+      for (const { part, alongZ, i: n } of slices(s, 2.5)) {
+        const m = (n * 7 + i * 5) % 11;
+        // Slightly proud of the solid part, as logs are.
+        const t = 0.03;
+        const face = alongZ ? { ...part, x0: part.x0 - t, x1: part.x1 + t } : { ...part, z0: part.z0 - t, z1: part.z1 + t };
+        if (s.y0 > 0 || long < 1.2 || !b.fit(m === 0 ? 'cabin-wall-wreath' : 'cabin-wall', face, alongZ)) b.box(part, WOOD);
+      }
+      return;
+    }
+    case 'doorway': case 'archway': {
+      const alongZ = s.z1 - s.z0 > s.x1 - s.x0;
+      const wide = s.kind === 'archway';
+      // The frame's posts stand in front of the wall on either side of the gap.
+      const post = 0.35;
+      const t = 0.06;
+      const frame = alongZ ? { ...s, y0: 0, x0: s.x0 - t, x1: s.x1 + t, z0: s.z0 - post, z1: s.z1 + post } : { ...s, y0: 0, z0: s.z0 - t, z1: s.z1 + t, x0: s.x0 - post, x1: s.x1 + post };
+      if (!wide) { if (!b.fit('cabin-doorway', frame, alongZ)) b.box(s, WOOD); return; }
+      const mid = alongZ ? (frame.z0 + frame.z1) / 2 : (frame.x0 + frame.x1) / 2;
+      const halves = alongZ ? [{ ...frame, z0: mid }, { ...frame, z1: mid }] : [{ ...frame, x1: mid }, { ...frame, x0: mid }];
+      const ok = b.fit('cabin-doorway-left', halves[0]!, alongZ);
+      if (!b.fit('cabin-doorway-right', halves[1]!, alongZ) || !ok) b.box(s, WOOD);
+      return;
+    }
+    case 'roof': b.box({ ...s, y1: s.y0 + 0.08 }, 0xe3b08a); b.box({ ...s, y0: s.y0 + 0.08 }, 0xf2f7fc); return;
+    case 'platform': {
+      core(DARK_WOOD, 0.05);
+      deck(b, s);
+      return;
+    }
+    case 'bench': if (!b.fit('bench', { ...s, z0: s.z0 + 0.05, z1: s.z1 - 0.05 })) core(WOOD); return;
     case 'tree': if (!b.put('tree-decorated-snow', (s.x0 + s.x1) / 2, 0, (s.z0 + s.z1) / 2, 2)) core(0x2f7d5b); return;
   }
+}
+
+/** Floorboards, one square of texture to two metres. */
+function plankTexture(): CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = c.height = 256;
+  const g = c.getContext('2d')!;
+  for (let i = 0; i < 6; i++) {
+    const x = (i * 256) / 6;
+    g.fillStyle = ['#c08a5f', '#b98258', '#c69067', '#bb865c', '#c48d62', '#b67f55'][i]!;
+    g.fillRect(x, 0, 256 / 6, 256);
+    g.fillStyle = 'rgba(70,35,15,0.55)';
+    g.fillRect(x, 0, 2, 256);
+    g.fillRect(x, (i * 97) % 256, 256 / 6, 2);
+  }
+  const t = new CanvasTexture(c);
+  t.wrapS = t.wrapT = RepeatWrapping;
+  t.colorSpace = SRGBColorSpace;
+  t.anisotropy = 4;
+  return t;
+}
+/** One flat floor over all roofed rooms. */
+function floors(arena: Arena): Mesh | null {
+  const parts = arena.rooms.filter((q) => q.kind !== 'yard').map((q) => {
+    const [x0, x1, z0, z1] = [Math.max(-arena.hx, q.x0 - 0.5), Math.min(arena.hx, q.x1 + 0.5), Math.max(-arena.hz, q.z0 - 0.5), Math.min(arena.hz, q.z1 + 0.5)];
+    const g = new PlaneGeometry(x1 - x0, z1 - z0).rotateX(-Math.PI / 2).translate((x0 + x1) / 2, 0.015, (z0 + z1) / 2);
+    const [p, uv] = [g.getAttribute('position'), g.getAttribute('uv')];
+    for (let i = 0; i < p.count; i++) uv.setXY(i, p.getX(i) / 2, p.getZ(i) / 2);
+    return g;
+  });
+  if (parts.length === 0) return null;
+  const m = own(new Mesh(mergeGeometries(parts), materials.planks ??= new MeshLambertMaterial({ map: plankTexture() })));
+  m.receiveShadow = true;
+  return m;
 }
 
 /** Soft speckled snow, drawn at start-up. */
@@ -140,22 +226,38 @@ function snowTexture(): CanvasTexture {
   const t = new CanvasTexture(c);
   t.wrapS = t.wrapT = RepeatWrapping;
   t.colorSpace = SRGBColorSpace;
-  t.repeat.set(12, 12);
+  t.repeat.set(16, 16);
   return t;
 }
 
-export function buildArena(assets: Assets): Group {
+/** Lights and lanterns along the walls of generated rooms. None of it collides. */
+function decorate(b: Builder, arena: Arena): void {
+  arena.rooms.forEach((q, n) => {
+    const w = 2.4;
+    const mid = (q.x0 + q.x1) / 2;
+    if (q.kind === 'yard') { b.put('lantern', q.x0 + 0.4, 0, q.z0 + 0.4, 1.5, n); b.put('snow-pile', q.x1 - 0.5, 0, q.z1 - 0.5, 1.6, n); }
+    if (q.x1 - q.x0 < 5) return;
+    // The wall's face is 0.3 m beyond the room's own cells, and right at them along the edge of the level.
+    for (const [z, out] of [[q.z0, q.z0 > -arena.hz ? -0.24 : 0.06], [q.z1, q.z1 < arena.hz ? 0.24 : -0.06]] as const)
+      b.fit('lights-colored', { x0: mid - w / 2, x1: mid + w / 2, y0: 2.5, y1: 3.15, z0: z + out - 0.04, z1: z + out + 0.04 });
+  });
+}
+
+export function buildArena(assets: Assets, arena: Arena): Group {
   const root = new Group();
-  const { hx, hz } = ARENA;
-  const ground = new Mesh(new PlaneGeometry(120, 120).rotateX(-Math.PI / 2), new MeshLambertMaterial({ map: snowTexture() }));
+  const { hx, hz } = arena;
+  const ground = own(new Mesh(new PlaneGeometry(160, 160).rotateX(-Math.PI / 2), materials.snow ??= new MeshLambertMaterial({ map: snowTexture() })));
   ground.receiveShadow = true;
   root.add(ground);
 
   const b = new Builder(assets);
-  ARENA.solids.forEach((s, i) => { dress(b, s, i); });
+  const floor = floors(arena);
+  if (floor) root.add(floor);
+  arena.solids.forEach((s, i) => { dress(b, s, i); });
 
   // Boundary walls, just outside the playable area.
-  const H = 2.8;
+  const generated = arena.rooms.length > 0;
+  const H = generated ? WALL_HEIGHT : 2.8;
   for (const wall of [
     { x0: -hx, x1: hx, z0: -hz - 0.4, z1: -hz, y0: 0, y1: H }, { x0: -hx, x1: hx, z0: hz, z1: hz + 0.4, y0: 0, y1: H },
     { x0: -hx - 0.4, x1: -hx, z0: -hz, z1: hz, y0: 0, y1: H }, { x0: hx, x1: hx + 0.4, z0: -hz, z1: hz, y0: 0, y1: H },
@@ -166,9 +268,14 @@ export function buildArena(assets: Assets): Group {
   for (let i = 0; i < 44; i++) {
     const a = (i / 44) * Math.PI * 2;
     const j = Math.sin(i * 12.9) * 0.5 + 0.5;
-    b.put(i % 3 === 0 ? 'tree-snow-a' : 'tree-snow-b', Math.cos(a) * (hx + 5 + j * 7), 0, Math.sin(a) * (hz + 5 + j * 7), 2.6 + j * 1.8, i);
+    let x = Math.cos(a) * (hx + 5 + j * 7);
+    let z = Math.sin(a) * (hz + 5 + j * 7);
+    // An oval of trees would cut the corners of a large level.
+    const inside = generated ? Math.min((hx + 3.5) / Math.abs(x), (hz + 3.5) / Math.abs(z)) : 1;
+    if (inside > 1) { x *= inside; z *= inside; }
+    b.put(i % 3 === 0 ? 'tree-snow-a' : 'tree-snow-b', x, 0, z, 2.6 + j * 1.8, i);
   }
-  for (const s of [1, -1]) {
+  if (generated) decorate(b, arena); else for (const s of [1, -1]) {
     for (const x of [-16, -8, 0, 8, 16]) {
       const w = 2.6;
       b.fit('lights-colored', { x0: x - w / 2, x1: x + w / 2, y0: H - 0.75, y1: H + 0.05, z0: s * (hz - 0.08) - 0.05, z1: s * (hz - 0.08) + 0.05 });
@@ -178,7 +285,7 @@ export function buildArena(assets: Assets): Group {
     b.put('snow-pile', s * 19, 0, s * -13.2, 2.2, s);
     b.put('snow-pile', s * -4.5, 0, s * 13.3, 1.8, s * 2);
   }
-  for (let x = -7; x < 7; x += 1.4)
+  if (!generated) for (let x = -7; x < 7; x += 1.4)
     for (const z of [-9.2, 0, 9.2])
       if (z === 0 || Math.abs(x + 0.7) < 3) b.fit('floor-stone', { x0: x, x1: x + 1.3, y0: 0, y1: 0.03, z0: z - 0.65, z1: z + 0.65 });
   root.add(...b.build());

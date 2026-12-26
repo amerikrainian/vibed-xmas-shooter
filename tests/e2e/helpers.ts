@@ -16,14 +16,14 @@ export interface Arena {
 }
 declare global { interface Window { __arena: Arena; __stopDriver?: () => void } }
 
-/** Opens the game with the local broker and low quality, and fails the test on page errors or missing files. */
-export async function open(page: Page, hash = '', broker = PEER_PORT): Promise<string[]> {
+/** On the hand-made level unless told otherwise, so that tests know where things are. Opens the game with the local broker and low quality, and fails the test on page errors or missing files. */
+export async function open(page: Page, hash = '', broker = PEER_PORT, map: number | null = 0): Promise<string[]> {
   const bad: string[] = [];
   page.on('pageerror', (e) => bad.push(e.message));
   page.on('response', (r) => { if (r.status() >= 400) bad.push(`${r.status()} ${r.url()}`); });
   await page.route('**/config.json', (r) => r.fulfill({ json: { peerServer: { host: '127.0.0.1', port: broker, path: '/', secure: false }, iceServers: [] } }));
   await page.addInitScript(() => { if (!localStorage.getItem('arena-settings-v1')) localStorage.setItem('arena-settings-v1', JSON.stringify({ quality: 'low', difficulty: 'easy', volume: 0.1 })); });
-  await page.goto(`./?debug${hash}`);
+  await page.goto(`./?debug${map === null ? '' : `&map=${map}`}${hash}`);
   await page.waitForFunction(() => '__arena' in window);
   return bad;
 }

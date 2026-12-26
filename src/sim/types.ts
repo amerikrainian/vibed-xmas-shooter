@@ -1,3 +1,4 @@
+import type { Arena } from './arena';
 import type { WeaponId } from './constants';
 
 /** The only way anything (human, remote peer, bot) drives a player. */
@@ -76,6 +77,11 @@ export interface World {
   phaseTicks: number;
   winner: Team | -1;
   readonly rules: Rules;
+  /** Number of the level, and the level itself. */
+  map: number;
+  arena: Arena;
+  /** Slots driven by people at the moment, which bots prefer to hunt. */
+  human: boolean[];
   players: PlayerState[];
   /** Team of each slot. */
   team: Team[];

@@ -1,7 +1,7 @@
 import {
-  Color, DirectionalLight, Fog, Frustum, Group, HemisphereLight, Matrix4, Mesh, MeshBasicMaterial, PCFShadowMap, PerspectiveCamera, RingGeometry, Scene, Sphere, SphereGeometry, Vector3, WebGLRenderer, type Object3D,
+  Color, DirectionalLight, Fog, Frustum, Group, HemisphereLight, Matrix4, Mesh, MeshBasicMaterial, PCFShadowMap, PerspectiveCamera, RingGeometry, Scene, Sphere, SphereGeometry, Vector3, WebGLRenderer, type BufferGeometry, type Object3D,
 } from 'three';
-import { ARENA } from '../sim/arena';
+import { ARENA, type Arena } from '../sim/arena';
 import { EYE_HEIGHT, LAUNCHER } from '../sim/constants';
 import type { PlayerState, Slot, Vec3 } from '../sim/types';
 import { nameOf, type Seat, type View } from '../net/session';
@@ -31,7 +31,9 @@ export class Renderer {
   private readonly frustum = new Frustum();
   private readonly matrix = new Matrix4();
   private readonly bounds = new Sphere(new Vector3(), 2.5);
-  private readonly pickups: { root: Group; item: Object3D; ring: Mesh }[] = [];
+  private pickups: { root: Group; item: Object3D; ring: Mesh }[] = [];
+  private arena: Arena | null = null;
+  private level: Group | null = null;
   private readonly rockets: Object3D[] = [];
   private kick = 0;
   private flashFor = 0;
@@ -52,27 +54,11 @@ export class Renderer {
     this.gl.shadowMap.type = PCFShadowMap;
     this.scene.background = new Color(SKY);
     this.scene.fog = new Fog(SKY, 32, 90);
-    this.scene.add(new HemisphereLight(0xe6f1ff, 0x9aa5bb, 1.7), this.sun, this.sun.target, buildArena(assets), this.effects.root);
+    this.scene.add(new HemisphereLight(0xe6f1ff, 0x9aa5bb, 1.7), this.sun, this.sun.target, this.effects.root);
     this.sun.position.set(14, 26, 10);
-    const c = this.sun.shadow.camera;
-    Object.assign(c, { left: -25, right: 25, top: 21, bottom: -21, near: 4, far: 60 });
     this.sun.shadow.bias = -0.0008;
     this.sun.shadow.normalBias = 0.03;
 
-    for (const p of ARENA.pickups) {
-      const health = p.kind === 'health';
-      const root = new Group();
-      root.position.set(p.x, p.y, p.z);
-      const ring = new Mesh(new RingGeometry(0.55, 0.72, 28).rotateX(-Math.PI / 2), new MeshBasicMaterial({ color: health ? 0xe23b48 : 0x2b6cff, transparent: true, opacity: 0.85 }));
-      ring.position.y = 0.06;
-      const model = assets.get(health ? 'gingerbread-man' : 'crate-small');
-      const item: Object3D = model ? model.scene.clone(true) : new Mesh(new SphereGeometry(0.25), new MeshBasicMaterial({ color: health ? 0xe23b48 : 0x2b6cff }));
-      if (model) item.scale.setScalar(health ? 2 : 0.9);
-      item.traverse((o) => { o.castShadow = true; });
-      root.add(ring, item);
-      this.scene.add(root);
-      this.pickups.push({ root, item, ring });
-    }
     for (let i = 0; i < 24; i++) {
       const m = assets.get('grenade-a');
       const r: Object3D = m ? m.scene.clone(true) : new Mesh(new SphereGeometry(0.15), new MeshBasicMaterial({ color: 0xff8a30 }));
@@ -92,7 +78,41 @@ export class Renderer {
     this.flash.visible = false;
     this.gunRoot.add(this.flash);
     this.gunRoot.scale.setScalar(0.46);
+    this.setArena(ARENA);
     this.resize();
+  }
+
+  /** Puts up a level and takes the previous one down. */
+  setArena(arena: Arena): void {
+    if (arena === this.arena) return;
+    this.arena = this.effects.arena = arena;
+    if (this.level) {
+      this.scene.remove(this.level);
+      // Only what buildArena and the rings made themselves; models from the asset store are shared.
+      this.level.traverse((o) => { if (o instanceof Mesh && o.userData['own'] === true) (o.geometry as BufferGeometry).dispose(); });
+    }
+    const level = this.level = buildArena(this.assets, arena);
+    this.pickups = [];
+    for (const p of arena.pickups) {
+      const health = p.kind === 'health';
+      const root = new Group();
+      root.position.set(p.x, p.y, p.z);
+      const ring = new Mesh(new RingGeometry(0.55, 0.72, 28).rotateX(-Math.PI / 2), new MeshBasicMaterial({ color: health ? 0xe23b48 : 0x2b6cff, transparent: true, opacity: 0.85 }));
+      ring.position.y = 0.06;
+      ring.userData['own'] = true;
+      const model = this.assets.get(health ? 'gingerbread-man' : 'crate-small');
+      const item: Object3D = model ? model.scene.clone(true) : new Mesh(new SphereGeometry(0.25), new MeshBasicMaterial({ color: health ? 0xe23b48 : 0x2b6cff }));
+      if (model) item.scale.setScalar(health ? 2 : 0.9);
+      item.traverse((o) => { o.castShadow = true; });
+      root.add(ring, item);
+      level.add(root);
+      this.pickups.push({ root, item, ring });
+    }
+    this.scene.add(level);
+    // The sun looks down at an angle: leave room around the level for that.
+    Object.assign(this.sun.shadow.camera, { left: -arena.hx - 5, right: arena.hx + 5, top: arena.hz + 7, bottom: -arena.hz - 7, near: 1, far: 80 });
+    this.sun.shadow.camera.updateProjectionMatrix();
+    this.sun.position.set(14, 26, 10).multiplyScalar(arena.hx > 24 ? 1.3 : 1);
   }
 
   setQuality(q: Quality): void {
@@ -144,7 +164,8 @@ export class Renderer {
   /** Moves everything to match the view and draws one frame. */
   draw(v: View | null, look: { yaw: number; pitch: number }, dt: number, roster: readonly Seat[] = []): void {
     this.time += dt;
-    this.effects.update(dt);
+    this.setArena(v ? v.arena : ARENA);
+    this.effects.update(dt, this.camera.position);
     if (v) this.place(v, look, dt, roster);
     else {
       const a = this.time * 0.06;

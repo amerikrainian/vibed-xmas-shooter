@@ -1,6 +1,7 @@
-import { ARENA } from '../sim/arena';
+import { ARENA, type Arena } from '../sim/arena';
 import { LAUNCHER, TICK_RATE } from '../sim/constants';
 import { lerp, lerpAngle } from '../sim/math';
+import { arenaFor } from '../sim/maps';
 import { clonePlayer, neutralInput, stepPlayer } from '../sim/player';
 import type { Phase, PlayerInput, PlayerState, SimEvent, Slot, Vec3 } from '../sim/types';
 import { eyeOf, hitBox, hostile, traceShot, type Target } from '../sim/world';
@@ -38,6 +39,8 @@ export class ClientMatch implements Session {
   private seq = 0;
   private pending: WireInput[] = [];
   private snaps: Snapshot[] = [];
+  /** The level of the newest snapshot. */
+  private arena: Arena = ARENA;
   private pred: PlayerState | null = null;
   private prevPred: PlayerState | null = null;
   private offset: Vec3 = [0, 0, 0];
@@ -93,6 +96,9 @@ export class ClientMatch implements Session {
 
   private onSnapshot(s: Snapshot): void {
     if (!s.players[this.slot]) return;
+    // Remembered by `arenaFor`, so this is only work when the level changes.
+    const arena = arenaFor(s.map, s.rules.size);
+    if (s.pickups.length !== arena.pickups.length) return;
     this.heard = this.now;
     if (s.echo > 0) this.status.rtt = this.status.rtt === 0 ? this.now - s.echo : lerp(this.status.rtt, this.now - s.echo, 0.1);
     const last = this.latest;
@@ -100,6 +106,7 @@ export class ClientMatch implements Session {
       if (s.tick === last.tick) last.paused = s.paused;
       return;
     }
+    if (arena !== this.arena) { this.arena = arena; this.snaps = []; }
     this.snaps.push(s);
     if (this.snaps.length > 40) this.snaps.shift();
     const est = s.tick - this.now * TICKS_PER_MS;
@@ -135,7 +142,7 @@ export class ClientMatch implements Session {
 
   private predict(p: PlayerState, input: PlayerInput, phase: Phase): boolean {
     if (phase === 'countdown') p.weapon = input.weapon;
-    return phase === 'playing' && p.alive && stepPlayer(p, input, ARENA);
+    return phase === 'playing' && p.alive && stepPlayer(p, input, this.arena);
   }
 
   tick(raw: PlayerInput, now: number): void {
@@ -158,7 +165,7 @@ export class ClientMatch implements Session {
     const s = this.latest!;
     const targets: Target[] = [];
     if (p.weapon !== LAUNCHER) this.playersAt(this.renderTick()).forEach((q, i) => { if (q.alive && hostile(s, i, this.slot)) targets.push({ slot: i, box: hitBox(q.x, q.y, q.z) }); });
-    const ends = traceShot(p, this.rnd, targets).map((t) => t.end);
+    const ends = traceShot(p, this.rnd, targets, this.arena).map((t) => t.end);
     this.events.push({ k: 'shot', p: this.slot, w: p.weapon, o: eyeOf(p), ends });
   }
 
@@ -252,7 +259,7 @@ export class ClientMatch implements Session {
     // Rockets are drawn at the host's present for our own, and in the others' timeline for theirs.
     const lead = (owner: number): number => (live ? Math.max(-8, Math.min(20, t + (owner === this.slot ? INTERP_TICKS : 0) - s.tick)) / TICK_RATE : 0);
     return {
-      slot: this.slot, self, players, team: s.team, scores: s.scores, rules: s.rules,
+      slot: this.slot, self, players, team: s.team, scores: s.scores, rules: s.rules, map: s.map, arena: this.arena,
       projectiles: s.projectiles.map((q) => { const dt = lead(q.owner); return { ...q, x: q.x + q.vx * dt, y: q.y + q.vy * dt, z: q.z + q.vz * dt }; }),
       pickups: s.pickups, phase: s.phase, phaseTicks: s.phaseTicks, winner: s.winner,
     };

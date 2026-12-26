@@ -29,7 +29,7 @@ export function install({ game, renderer, assets, audio, settings, ui, online }:
       if (!v) return null;
       if (coach?.difficulty !== level || coach.slot !== v.slot) coach = new Bot(v.slot, level, 5);
       const me = { ...v.self, yaw: game.input.yaw, pitch: game.input.pitch };
-      Object.assign(shown, { phase: v.phase, players: v.players.map((p, i) => (i === v.slot ? me : p)), team: [...v.team], pickups: [...v.pickups] });
+      Object.assign(shown, { phase: v.phase, players: v.players.map((p, i) => (i === v.slot ? me : p)), team: [...v.team], map: v.map, arena: v.arena, pickups: [...v.pickups] });
       // One thought per sim tick since the last question, so advice is as good at 15 fps as at 60.
       const now = performance.now();
       const steps = Math.min(12, Math.max(1, Math.round(((now - asked) / 1000) * 60 * game.speed)));

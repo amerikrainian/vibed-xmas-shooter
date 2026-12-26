@@ -98,7 +98,7 @@ test('four pages share a team match: lobby, late joiner, leaving, and the host c
   const bad: string[] = [];
   for (let i = 0; i < 4; i++) pages.push(await (await browser.newContext({ viewport: { width: 480, height: 300 } })).newPage());
   const [host, a, b, late] = pages as [Page, Page, Page, Page];
-  bad.push(...await open(host));
+  bad.push(...await open(host, '', undefined, null));
   await host.selectOption('#players', '4');
   await host.selectOption('#teams', 'two');
   await host.click('#host');
@@ -120,6 +120,11 @@ test('four pages share a team match: lobby, late joiner, leaving, and the host c
   await playing(late);
   await expect.poll(async () => (await state(a)).roster.map((s) => s.kind)).toEqual(['human', 'human', 'human', 'human']);
   expect((await Promise.all(pages.map(state))).map((s) => s.view!.slot)).toEqual([0, 1, 2, 3]);
+  // Host and guests build the same level by themselves.
+  const plan = (p: Page): Promise<string> => p.evaluate(() => JSON.stringify([window.__arena.state().view!.map, window.__arena.state().view!.arena.solids]));
+  const plans = await Promise.all(pages.map(plan));
+  expect(plans[0]!.length).toBeGreaterThan(5000);
+  expect(new Set(plans).size).toBe(1);
   await b.keyboard.press('Escape');
   await expect(b.locator('#pause-scores tbody tr')).toHaveCount(4);
   await b.click('#leave');

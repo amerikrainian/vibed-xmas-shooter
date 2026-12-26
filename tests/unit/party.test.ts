@@ -159,10 +159,14 @@ it('eight players finish a team match over a bad link, agree on it, and stay wit
     expect(events.filter((e) => e.k === 'end').length).toBe(1);
     // A median rather than a maximum, because rockets and lag spikes may throw one prediction off.
     expect(client.stats.last).toBeLessThan(1);
+    expect(v.arena.solids).toEqual(w.arena.solids);
   }
   expect(mbit).toBeLessThan(1.6);
+  const map = w.map;
   p.host.requestRematch();
   p.run(30);
+  expect(w.map).not.toBe(map);
+  expect(p.guests.every((g) => g.client.view(1)!.map === w.map)).toBe(true);
   expect(p.guests.every((g) => g.client.view(1)!.phase === 'countdown')).toBe(true);
 }, 60_000);
 

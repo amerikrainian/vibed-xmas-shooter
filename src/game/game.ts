@@ -1,4 +1,4 @@
-import { ARENA, canSee, supportBelow } from '../sim/arena';
+import { canSee, supportBelow, underRoof } from '../sim/arena';
 import { DT, EYE_HEIGHT, WEAPONS } from '../sim/constants';
 import { anglesTo, wrapAngle } from '../sim/math';
 import { eyeOf, hostile } from '../sim/world';
@@ -82,7 +82,7 @@ export class Game {
       const [dx, dy, dz] = [p.x - eye[0], p.y + 1 - eye[1], p.z - eye[2]];
       const a = anglesTo(dx, dy, dz);
       const d = Math.hypot(wrapAngle(a.yaw - this.input.yaw), a.pitch - this.input.pitch);
-      if (d >= off || !canSee(ARENA, eye, [p.x, p.y + 1, p.z])) return;
+      if (d >= off || !canSee(v.arena, eye, [p.x, p.y + 1, p.z])) return;
       off = d;
       best = { ...a, distance: Math.hypot(dx, dy, dz) };
     });
@@ -126,7 +126,8 @@ export class Game {
         break;
       }
       case 'pickup': {
-        const s = ARENA.pickups[e.i]!;
+        const s = v.arena.pickups[e.i];
+        if (!s) break;
         this.audio.play(s.kind, e.p === me ? 0.6 : 0.5, e.p === me ? undefined : { x: actor.x, y: actor.y + 1, z: actor.z });
         if (e.p === me) this.hud.feed(s.kind === 'health' ? 'Gingerbread: +40 health' : 'Ammo');
         break;
@@ -159,7 +160,7 @@ export class Game {
       if (p.grounded) this.walked[i] = (this.walked[i] ?? 0) + Math.hypot(p.vx, p.vz) * dt;
       if ((this.walked[i] ?? 0) > 2.3) {
         this.walked[i] = 0;
-        const wood = supportBelow(ARENA, p.x, p.z, p.y + 0.01) > 0;
+        const wood = (supportBelow(v.arena, p.x, p.z, p.y + 0.01) > 0 || underRoof(v.arena, p.x, p.z));
         this.audio.play(`${wood ? 'wood' : 'step'}${Math.floor(Math.random() * 4)}` as SoundName, mine ? 0.22 : loud, at);
       }
       if (p.grounded && !o.grounded && o.vy < -4) this.audio.play('land', mine ? 0.35 : 0.8 * loud, at);

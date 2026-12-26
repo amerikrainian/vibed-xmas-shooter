@@ -93,8 +93,8 @@ test('settings are kept, and work from the keyboard', async ({ page }) => {
   await expect(page.locator('#s-quality')).toHaveValue('high');
 });
 
-test('eight players in teams all look different, and the match finishes', async ({ page }) => {
-  const bad = await open(page);
+test('eight players in teams all look different, and the match finishes in a building', async ({ page }) => {
+  const bad = await open(page, '', undefined, 7);
   await page.selectOption('#players', '8');
   await page.selectOption('#teams', 'two');
   await page.click('#play-bot');
@@ -109,7 +109,10 @@ test('eight players in teams all look different, and the match finishes', async 
   await finishMatch(page, 3);
   await expect(page.locator('#over-scores tbody tr')).toHaveCount(8);
   await expect(page.locator('#over-scores thead th')).toHaveText(['Player', 'Team', 'Kills', 'Deaths']);
-  await page.click('#over-leave');
+  await page.click('#rematch');
+  await expect.poll(async () => (await state(page)).view?.phase).toBe('countdown');
+  await page.keyboard.press('Escape');
+  await page.click('#leave');
   await page.waitForTimeout(300); // the menu's own view of the arena must draw without errors
   expect(bad).toEqual([]);
 });

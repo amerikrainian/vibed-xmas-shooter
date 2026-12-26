@@ -1,10 +1,10 @@
 import { MAX_HP, MAX_PLAYERS, type WeaponId } from '../sim/constants';
-import { ARENA } from '../sim/arena';
+import { MAX_MAP } from '../sim/mapgen';
 import { newPlayer } from '../sim/player';
 import { MAX_NAME, cleanName, type Seat } from './session';
 import type { Phase, PlayerInput, PlayerState, Projectile, Rules, SimEvent, Slot, Team, Vec3, World } from '../sim/types';
 
-export const PROTOCOL = 2;
+export const PROTOCOL = 3;
 export const MAX_STATE_CHARS = 6000;
 export const MAX_EVENT_CHARS = 32000;
 /** Most events in one message; the host splits longer lists. */
@@ -21,6 +21,8 @@ export interface Snapshot {
   phaseTicks: number;
   winner: Team | -1;
   rules: Rules;
+  /** Which level this is; see `arenaFor`. */
+  map: number;
   team: Team[];
   scores: number[];
   /** Only the receiver's own entry is complete. The rest carry what is needed to draw and hear them. */
@@ -68,7 +70,7 @@ export function encodeSnapshots(w: World, paused: boolean): (slot: Slot, ack: nu
   const { rules } = w;
   const match = JSON.stringify([paused ? 1 : 0, PHASES.indexOf(w.phase), w.phaseTicks, w.winner, rules.teams ? 1 : 0, rules.limit, w.team, w.scores]).slice(1, -1);
   const others = w.players.map((p) => JSON.stringify(packOther(p)));
-  const rest = JSON.stringify([w.projectiles.map((q) => [q.id, q.owner, r3(q.x), r3(q.y), r3(q.z), r3(q.vx), r3(q.vy), r3(q.vz)]), w.pickups]).slice(1, -1);
+  const rest = JSON.stringify([w.projectiles.map((q) => [q.id, q.owner, r3(q.x), r3(q.y), r3(q.z), r3(q.vx), r3(q.vy), r3(q.vz)]), w.pickups, w.map]).slice(1, -1);
   return (slot, ack, echo) =>
     `[${w.tick},${ack},${echo},${match},[${others.map((o, i) => (i === slot ? JSON.stringify(packSelf(w.players[i]!)) : o)).join()}],${rest}]`;
 }
@@ -89,6 +91,7 @@ const int = (v: unknown, lo: number, hi: number): number => (Number.isInteger(v)
 const arr = (v: unknown, min: number, max: number): unknown[] => (Array.isArray(v) && v.length >= min && v.length <= max ? (v as unknown[]) : bad());
 const slot = (v: unknown): Slot => int(v, 0, MAX_PLAYERS - 1);
 const weapon = (v: unknown): WeaponId => (v === 0 || v === 1 || v === 2 ? v : bad());
+const MAX_PICKUPS = 64;
 const HUGE = 2 ** 40;
 const coord = (v: unknown): number => num(v, -200, 200);
 const vec = (v: unknown): Vec3 => { const a = arr(v, 3, 3); return [coord(a[0]), coord(a[1]), coord(a[2])]; };
@@ -140,7 +143,7 @@ const readPlayer = (v: unknown): PlayerState => {
 };
 
 export const decodeSnapshot = (data: unknown): Snapshot | null => parse(data, MAX_STATE_CHARS, (v) => {
-  const a = arr(v, 14, 14);
+  const a = arr(v, 15, 15);
   const players = arr(a[11], 1, MAX_PLAYERS).map(readPlayer);
   const size = players.length;
   const teams = int(a[7], 0, 1) === 1;
@@ -155,7 +158,8 @@ export const decodeSnapshot = (data: unknown): Snapshot | null => parse(data, MA
       const q = arr(x, 8, 8);
       return { id: int(q[0], 0, HUGE), owner: slot(q[1]), x: coord(q[2]), y: coord(q[3]), z: coord(q[4]), vx: coord(q[5]), vy: coord(q[6]), vz: coord(q[7]), ttl: 1 };
     }),
-    pickups: arr(a[13], ARENA.pickups.length, ARENA.pickups.length).map((n) => int(n, 0, 100000)),
+    pickups: arr(a[13], 0, MAX_PICKUPS).map((n) => int(n, 0, 100000)),
+    map: int(a[14], 0, MAX_MAP),
   };
 });
 
@@ -168,7 +172,7 @@ const readEvent = (v: unknown): SimEvent => {
     case 'hit': return { k: 'hit', p: slot(e['p']), t: slot(e['t']), d: num(e['d'], 0, 1000), x: coord(e['x']), z: coord(e['z']) };
     case 'kill': return { k: 'kill', p: slot(e['p']), t: slot(e['t']), w: weapon(e['w']) };
     case 'spawn': return { k: 'spawn', p: slot(e['p']), yaw: num(e['yaw'], -7, 7) };
-    case 'pickup': return { k: 'pickup', p: slot(e['p']), i: int(e['i'], 0, ARENA.pickups.length - 1) };
+    case 'pickup': return { k: 'pickup', p: slot(e['p']), i: int(e['i'], 0, MAX_PICKUPS - 1) };
     case 'boom': return { k: 'boom', at: vec(e['at']), id: int(e['id'], 0, HUGE) };
     case 'end': return { k: 'end', winner: slot(e['winner']) };
     default: return bad();

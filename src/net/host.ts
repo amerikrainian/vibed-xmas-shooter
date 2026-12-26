@@ -1,6 +1,8 @@
 import { Bot, type Difficulty } from '../sim/bot';
 import { DT, MAX_REWIND } from '../sim/constants';
 import { lerp, lerpAngle } from '../sim/math';
+import { randomMap } from '../sim/maps';
+import { navFor } from '../sim/nav';
 import { clonePlayer, neutralInput } from '../sim/player';
 import type { PlayerInput, PlayerState, Rules, SimEvent, Slot, World } from '../sim/types';
 import { clearSlot, createWorld, fillSlot, makeRules, resetMatch, stepWorld, swapTeams } from '../sim/world';
@@ -92,6 +94,8 @@ export interface HostOptions {
   online: boolean;
   /** Default: a duel. */
   rules?: Rules;
+  /** Play on this level every time. Default: a different one for each match. */
+  map?: number;
   name?: string;
   makeToken?: () => string;
 }
@@ -117,10 +121,13 @@ export class HostMatch implements Session {
   private calls = 0;
   private candidates = 0;
 
+  private readonly mapRnd: { rng: number };
+
   constructor(private readonly opts: HostOptions) {
     const rules = opts.rules ?? makeRules(2);
+    this.mapRnd = { rng: opts.seed ^ 0x2f6e2b1 };
     this.duel = rules.size === 2;
-    this.world = createWorld(opts.seed, rules);
+    this.world = createWorld(opts.seed, rules, this.nextMap());
     this.status = newStatus(opts.online ? 'waiting' : 'local');
     this.drivers = this.world.players.map((_, i) => ({ name: i === 0 ? cleanName(opts.name ?? '') : '', bot: i > 0 ? this.makeBot(i) : null, remote: null }));
     if (this.fill || rules.size === 1) this.events.push({ k: 'start' }, { k: 'spawn', p: 0, yaw: this.world.players[0]!.yaw });
@@ -130,8 +137,12 @@ export class HostMatch implements Session {
     }
     this.hold();
     this.updateRoster();
+    this.prepare();
   }
 
+  private nextMap(): number { return this.opts.map ?? randomMap(this.mapRnd, (this.opts.rules ?? makeRules(2)).size); }
+  /** Works out the paths now, while nobody is moving yet, rather than when the first bot needs one. */
+  private prepare(): void { if (this.fill) navFor(this.world.arena); }
   private get fill(): boolean { return this.opts.bot !== null; }
   private get remotes(): Remote[] { return this.drivers.flatMap((d) => (d.remote ? [d.remote] : [])); }
   private makeBot(slot: Slot): Bot | null { return this.opts.bot ? new Bot(slot, this.opts.bot, (this.opts.seed ^ 0x5bd1e995) + slot * 7919) : null; }
@@ -227,6 +238,7 @@ export class HostMatch implements Session {
     const seats = this.drivers.map((d, i): Seat => ({
       name: d.name, kind: i === 0 ? 'human' : d.remote ? (d.remote.deadline > 0 && !this.duel ? 'absent' : 'human') : d.bot ? 'bot' : 'empty',
     }));
+    this.world.human = seats.map((s) => s.kind === 'human');
     const m = encodeMessage({ t: 'roster', seats });
     if (m !== encodeMessage({ t: 'roster', seats: [...this.roster] })) { this.roster = seats; this.broadcast(m); }
     else fresh?.sendEvent(m);
@@ -351,7 +363,8 @@ export class HostMatch implements Session {
   private restart(): void {
     const ev: SimEvent[] = [];
     this.status.rematch = { self: false, others: false };
-    resetMatch(this.world, ev);
+    resetMatch(this.world, ev, this.nextMap());
+    this.prepare();
     this.hold();
     this.publish(ev);
   }
@@ -406,7 +419,7 @@ export class HostMatch implements Session {
     });
     const back = (1 - alpha) * DT;
     return {
-      slot: 0, self: players[0]!, players, team: w.team, scores: w.scores, rules: w.rules,
+      slot: 0, self: players[0]!, players, team: w.team, scores: w.scores, rules: w.rules, map: w.map, arena: w.arena,
       phase: w.phase, phaseTicks: w.phaseTicks, winner: w.winner, pickups: w.pickups,
       projectiles: w.projectiles.map((q) => ({ ...q, x: q.x - q.vx * back, y: q.y - q.vy * back, z: q.z - q.vz * back })),
     };

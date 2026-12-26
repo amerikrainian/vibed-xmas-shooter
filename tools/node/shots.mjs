@@ -43,7 +43,7 @@ await Promise.all(Object.entries(sizes).filter(([n]) => n.includes(filter)).map(
   page.on('response', (r) => { if (r.status() >= 400) { problems++; console.log(name, r.status(), r.url()); } });
   const shot = async (n) => { await check(page, `${name}-${n}`); await page.screenshot({ path: `screenshots/${name}-${n}.png` }); };
   const press = (sel) => (opts.hasTouch ? page.tap(sel) : page.click(sel));
-  await page.goto(`${base}?debug`);
+  await page.goto(`${base}?debug&map=0`);
   await page.waitForSelector('[data-screen=main]:not([hidden])');
   await page.waitForTimeout(400);
   await shot('menu');

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { ARENA, blocked, canSee, overlaps, rayBox } from '../../src/sim/arena';
 import { JUMP_SPEED, GRAVITY, MAX_HP, MAX_REWIND, MAX_SPEED, SCORE_LIMIT, WEAPONS, type WeaponId } from '../../src/sim/constants';
 import { anglesTo } from '../../src/sim/math';
-import { arenaNav } from '../../src/sim/nav';
+import { navFor } from '../../src/sim/nav';
 import { neutralInput, placePlayer } from '../../src/sim/player';
 import type { PlayerInput, SimEvent, World } from '../../src/sim/types';
 import { clearSlot, createWorld, fillSlot, makeRules, rewound, stepWorld, swapTeams } from '../../src/sim/world';
@@ -34,7 +34,7 @@ describe('arena', () => {
       for (const p of list) expect(list.some((q) => near(q.x, -p.x) && near(q.z, -p.z) && near(q.y, p.y))).toBe(true);
   });
   it('keeps spawns and pickups clear, supported and mutually reachable', () => {
-    const nav = arenaNav();
+    const nav = navFor(ARENA);
     const spots = [...ARENA.spawns, ...ARENA.pickups];
     for (const s of spots) {
       expect(blocked(ARENA, s.x, s.y, s.z)).toBe(false);
@@ -43,7 +43,7 @@ describe('arena', () => {
     expect(new Set(ARENA.spawns.map((s) => s.y)).size).toBe(2);
   });
   it('finds the same nearest navigation point as a full search', () => {
-    const nav = arenaNav();
+    const nav = navFor(ARENA);
     let n = 1;
     const next = (): number => { n = (n * 16807) % 2147483647; return n / 2147483647; };
     for (let i = 0; i < 3000; i++) {
