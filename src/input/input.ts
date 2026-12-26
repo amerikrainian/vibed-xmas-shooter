@@ -69,7 +69,7 @@ export class Input {
     this.fingers.clear();
     this.mouseFire = false;
     this.latch = { fire: false, jump: false, reload: false };
-    this.stick.hidden = true;
+    this.restStick();
   }
 
   private setDevice(d: Device): void {
@@ -134,9 +134,12 @@ export class Input {
     if (act === 'weapon') this.cycle(1);
     if (act === 'menu') this.hooks.onMenu();
     if (role === 'move') {
-      this.stick.style.transform = `translate(${e.clientX}px, ${e.clientY}px)`;
-      this.stick.hidden = false;
-      this.drawKnob(0, 0);
+      // Never draw it below its resting height. Movement is still measured from where the thumb landed.
+      this.restStick();
+      const lowest = this.stick.offsetTop;
+      this.stick.style.left = `${e.clientX}px`;
+      this.stick.style.top = `${Math.min(e.clientY, lowest)}px`;
+      this.stick.classList.add('held');
     }
   }
 
@@ -162,9 +165,15 @@ export class Input {
     if (!f) return;
     this.fingers.delete(e.pointerId);
     f.el?.classList.remove('held');
-    if (f.role === 'move') this.stick.hidden = true;
+    if (f.role === 'move') this.restStick();
   }
 
+  /** Puts the stick back where the style sheet has it. */
+  private restStick(): void {
+    this.stick.classList.remove('held');
+    this.stick.style.left = this.stick.style.top = '';
+    this.drawKnob(0, 0);
+  }
   private drawKnob(x: number, y: number): void { this.knob.style.transform = `translate(${x}px, ${y}px)`; }
   private stickVector(f: Finger): { x: number; y: number } {
     const x = (f.x - f.ox) / STICK_RADIUS;

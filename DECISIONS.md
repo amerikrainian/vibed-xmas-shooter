@@ -34,6 +34,7 @@
 3. The rotate prompt appears only during play. Menus work in portrait.
 4. Menus are ordinary HTML with headings, labels, focus handling and spoken announcements (`aria-live`) for scores, connection changes and results. Opponent footsteps, shots and reloads are placed in 3D sound.
 5. Automatic quality only steps down, never back up, so it cannot flicker between two presets.
+6. The move stick rests visibly above the bottom edge and is never drawn lower than that. Pushing up from the bottom edge is the iPhone's home gesture, which a web page cannot block, so the layout steers thumbs away from it. A touch can still start anywhere on the left.
 
 ## 5. Testing
 

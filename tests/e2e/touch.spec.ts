@@ -39,3 +39,37 @@ test('asks to rotate in portrait, only during play', async ({ page }) => {
   await page.setViewportSize(v);
   await expect(page.locator('#rotate')).toBeHidden();
 });
+
+test('the move stick rests above the bottom edge and is never drawn lower', async ({ page }) => {
+  await open(page);
+  await page.tap('#play-bot');
+  await playing(page);
+  const r = await page.evaluate(() => {
+    const layer = document.getElementById('controls')!;
+    const stick = document.getElementById('stick')!;
+    const knob = document.getElementById('knob')!;
+    const at = (): { x: number; y: number; shown: boolean; held: boolean; knob: string } => {
+      const b = stick.getBoundingClientRect();
+      return { x: b.x, y: b.y, shown: getComputedStyle(stick).display !== 'none', held: stick.classList.contains('held'), knob: knob.style.transform };
+    };
+    const touch = (type: string, x: number, y: number): void => { layer.dispatchEvent(new PointerEvent(type, { pointerId: 21, pointerType: 'touch', clientX: x, clientY: y, bubbles: true, cancelable: true })); };
+    const rest = at();
+    touch('pointerdown', 200, innerHeight - 5);
+    const low = at();
+    touch('pointermove', 200, innerHeight - 5 - 28);
+    const pushed = at();
+    touch('pointerup', 200, innerHeight - 33);
+    const after = at();
+    touch('pointerdown', 200, 100);
+    const high = at();
+    touch('pointerup', 200, 100);
+    return { rest, low, pushed, after, high, height: innerHeight };
+  });
+  expect(r.rest).toMatchObject({ shown: true, held: false });
+  expect(r.height - r.rest.y).toBeGreaterThanOrEqual(105);
+  // Landing low must not move the player by itself: the knob starts centred.
+  expect(r.low).toMatchObject({ x: 200, y: r.rest.y, held: true, knob: 'translate(0px, 0px)' });
+  expect(r.pushed.knob).toBe('translate(0px, -28px)');
+  expect(r.after).toEqual(r.rest);
+  expect(r.high).toMatchObject({ x: 200, y: 100, held: true });
+});

@@ -24,7 +24,10 @@ body { position: fixed; inset: 0; }
 [data-act='reload'] { width: 54px; height: 54px; right: calc(var(--r) + 116px); bottom: calc(var(--b) + 12px); }
 [data-act='weapon'] { width: 58px; height: 58px; right: calc(var(--r) + 110px); bottom: calc(var(--b) + 84px); }
 [data-act='menu'] { width: 48px; height: 48px; right: var(--r); top: var(--t); border-radius: 12px; }
-#stick { position: absolute; left: 0; top: 0; width: 0; height: 0; pointer-events: none; }
+/* At rest it shows the thumb where to start, clear of the bottom edge where iOS swipes home. input.ts moves it while held. */
+#stick { position: absolute; display: none; left: calc(var(--l) + 80px); top: calc(100% - var(--b) - 94px); width: 0; height: 0; opacity: 0.5; pointer-events: none; }
+#stick.held { opacity: 1; }
+[data-input='touch'] #stick { display: block; }
 #stick::before { content: ''; position: absolute; width: 124px; height: 124px; left: -62px; top: -62px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.6); background: rgba(16, 28, 48, 0.3); }
 #knob { position: absolute; width: 56px; height: 56px; left: -28px; top: -28px; border-radius: 50%; background: rgba(255, 255, 255, 0.7); }
 
